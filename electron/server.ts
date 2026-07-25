@@ -1,0 +1,154 @@
+/**
+ * リモート運用モードのエントリポイント(設計書 §3・§4・§13)。
+ *
+ * ヘッドレスな Node サーバとして常駐し、
+ *  - HTTP: ビルド済みの Vue(dist/)を静的配信し、/healthz を返す。
+ *  - WebSocket: WsGateway を介してブラウザ等のクライアントと state/dispatch をやり取りする。
+ * コア(parser/state/scheduler/jobRunner/oscBridge)は Electron 版と同一のものを createApp で配線する。
+ *
+ * このファイルは Electron に依存しない(素の Node で動く)。electron/main.ts の兄弟エントリ。
+ */
+import fs from 'node:fs'
+import http from 'node:http'
+import path from 'node:path'
+import { WebSocketServer } from 'ws'
+import { createApp } from './app'
+import { WsGateway } from './ipc/wsGateway'
+import { SerialTransport } from './serial/transport'
+import type { GrblState } from './grbl/state'
+import { loadServerConfig, parseCliArgs } from './serverConfig'
+
+const RENDERER_DIST = path.join(__dirname, '..', 'dist')
+
+const CONTENT_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.map': 'application/json; charset=utf-8',
+  '.wasm': 'application/wasm',
+}
+
+async function main(): Promise<void> {
+  const args = parseCliArgs(process.argv.slice(2))
+
+  // --list-ports: シリアルデバイスを列挙して終了する(接続前の確認用 / 設計書 §13.3)。
+  if (args.listPorts) {
+    const ports = await new SerialTransport().list()
+    if (ports.length === 0) {
+      console.log('(シリアルポートが見つかりませんでした)')
+    } else {
+      for (const p of ports) console.log(p.manufacturer ? `${p.path}\t${p.manufacturer}` : p.path)
+    }
+    return
+  }
+
+  const config = loadServerConfig(args)
+
+  // HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバ。
+  let stateRef: GrblState | null = null
+  const httpServer = http.createServer((req, res) => handleHttpRequest(req, res, stateRef))
+  const wss = new WebSocketServer({ server: httpServer })
+
+  const app = createApp({
+    createGateway: (state, handlers) => {
+      stateRef = state
+      // 設定ファイルの OSC 既定値を初期状態へ反映する(接続クライアントより前に適用)。
+      state.setOscSettings(config.osc)
+      return new WsGateway(wss, state, handlers)
+    },
+    createTransport: () => new SerialTransport(),
+    // Finder で開くはリモートでは無意味(設計書 §6)。no-op を注入する。
+    revealFile: () => {},
+  })
+
+  httpServer.listen(config.port, config.host, () => {
+    console.log(`Gcode Tracer リモートサーバを起動しました: http://${config.host}:${config.port}`)
+    console.log(`  静的配信: ${RENDERER_DIST}`)
+    console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
+  })
+
+  const shutdown = (signal: string): void => {
+    console.log(`\n${signal} を受信しました。停止します...`)
+    wss.close()
+    httpServer.close()
+    void app.dispose().finally(() => process.exit(0))
+  }
+  process.on('SIGINT', () => shutdown('SIGINT'))
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+}
+
+function handleHttpRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  state: GrblState | null,
+): void {
+  const url = new URL(req.url ?? '/', 'http://localhost')
+
+  // ヘルスチェック(設計書 §13.3): 稼働 + シリアル接続有無の軽量チェック。
+  if (url.pathname === '/healthz') {
+    const connected = state?.getState().connection.connected ?? false
+    sendJson(res, 200, { ok: true, connected })
+    return
+  }
+
+  serveStatic(url.pathname, res)
+}
+
+function serveStatic(pathname: string, res: http.ServerResponse): void {
+  const relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname.replace(/^\/+/, ''))
+  const resolved = path.resolve(RENDERER_DIST, relative)
+
+  // パストラバーサル対策: dist/ の外は配信しない。
+  if (resolved !== RENDERER_DIST && !resolved.startsWith(RENDERER_DIST + path.sep)) {
+    sendText(res, 403, 'Forbidden')
+    return
+  }
+
+  fs.readFile(resolved, (err, data) => {
+    if (err) {
+      // アセット以外(SPA のルート)は index.html にフォールバックする。
+      if (path.extname(resolved) === '') {
+        serveIndexFallback(res)
+        return
+      }
+      sendText(res, 404, 'Not Found')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': CONTENT_TYPES[path.extname(resolved)] ?? 'application/octet-stream' })
+    res.end(data)
+  })
+}
+
+function serveIndexFallback(res: http.ServerResponse): void {
+  fs.readFile(path.join(RENDERER_DIST, 'index.html'), (err, data) => {
+    if (err) {
+      sendText(res, 404, 'dist/ が見つかりません。先に npm run build を実行してください。')
+      return
+    }
+    res.writeHead(200, { 'Content-Type': CONTENT_TYPES['.html'] })
+    res.end(data)
+  })
+}
+
+function sendJson(res: http.ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
+  res.end(JSON.stringify(body))
+}
+
+function sendText(res: http.ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' })
+  res.end(body)
+}
+
+main().catch((err) => {
+  console.error(`起動に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
+  process.exit(1)
+})

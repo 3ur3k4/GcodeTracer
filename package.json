@@ -6,7 +6,9 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "build": "npm run typecheck && vite build",
+    "build": "npm run typecheck && vite build && npm run build:server",
+    "build:server": "npx esbuild electron/server.ts --bundle --platform=node --format=cjs --target=node20 --external:serialport --external:@serialport/bindings-cpp --external:ws --external:osc --external:electron --outfile=dist-electron/server.js",
+    "server": "node dist-electron/server.js",
     "package": "npm run build && electron-builder",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && vue-tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
@@ -67,6 +69,7 @@
     "@vitejs/plugin-vue": "^6.0.7",
     "electron": "^42.4.1",
     "electron-builder": "^25.1.8",
+    "esbuild": "^0.28.1",
     "playwright-core": "^1.61.1",
     "tslib": "^2.8.1",
     "typescript": "^6.0.3",
