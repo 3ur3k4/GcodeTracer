@@ -228,14 +228,13 @@ function stop(): void {
   font-family: var(--font-mono);
   font-style: italic;
 }
-.appName.fullscreen {
+/* ブラウザ(リモート)にはトラフィックライトが無いため、フルスクリーン時と同じく
+   左パネル上で中央揃えにする */
+.appName.fullscreen,
+.appName.remote {
   padding: 0;
   width: 221px;
   text-align: center;
-}
-/* ブラウザ(リモート)にはトラフィックライトが無いため、その分の左余白を詰める */
-.appName.remote {
-  padding-left: 14px;
 }
 .hiddenInput {
   display: none;
