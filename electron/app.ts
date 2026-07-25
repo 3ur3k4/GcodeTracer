@@ -2,19 +2,23 @@
  * コンポジションルート。各モジュールを外部依存として注入し、実際の結線(wiring)のみを行う。
  * main.tsから分離することで、テスト時はcreateTransportにMockTransportを注入できるようにする(8.3節)。
  */
-import { shell, type BrowserWindow } from 'electron'
 import { GrblState } from './grbl/state'
 import { GrblParser } from './grbl/parser'
 import { GrblScheduler } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
 import { OscBridge } from './osc/oscBridge'
-import { IpcGateway, type GatewayHandlers } from './ipc/gateway'
+import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
 
 
 export interface AppDeps {
-  win: BrowserWindow
+  // Gateway の生成方法を注入する(案A)。Electron 版は IpcGateway、リモート版は WsGateway を渡す。
+  // これにより app.ts は特定トランスポート(BrowserWindow / WebSocket)を知らないままでいられる。
+  createGateway: (state: GrblState, handlers: GatewayHandlers) => Gateway
   createTransport: () => Transport
+  // Electron 固有の処理は注入する。app.ts 自体は electron に依存しない(ヘッドレス server.ts でも流用可能にするため)。
+  // Electron 版は shell.showItemInFolder を、リモート版は no-op を渡す(設計書 §6)。
+  revealFile: (filePath: string) => void
 }
 
 export interface App {
@@ -166,11 +170,11 @@ export function createApp(deps: AppDeps): App {
     },
 
     revealFile(filePath) {
-      shell.showItemInFolder(filePath)
+      deps.revealFile(filePath)
     },
   }
 
-  const gateway = new IpcGateway(deps.win, state, handlers)
+  const gateway = deps.createGateway(state, handlers)
   gateway.start()
 
   return {

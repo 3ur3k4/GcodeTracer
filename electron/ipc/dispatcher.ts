@@ -1,0 +1,117 @@
+/**
+ * トランスポート非依存の Renderer→Main 契約層。
+ * Electron IPC(IpcGateway)と WebSocket(WsGateway)の双方が、ここの検証・ルーティングを共有する。
+ * このファイルは ipcMain / WebSocket / BrowserWindow のいずれにも依存しない。
+ */
+import {
+  rendererToMainMessageSchema,
+  type PortInfo,
+  type RendererToMainMessage,
+} from '../../shared/ipcContract'
+
+/**
+ * トランスポート非依存のゲートウェイ。start/stop のライフサイクルのみを公開する。
+ * IpcGateway(Electron IPC)/ WsGateway(WebSocket)が実装する。
+ */
+export interface Gateway {
+  start(): void
+  stop(): void
+}
+
+/**
+ * Renderer→Main の全ユーザー操作の実処理。トランスポート(Electron IPC / WebSocket)に依存しない。
+ * `revealFile` のみ Electron 固有だが、リモート版では no-op を注入する(設計書 §6)。
+ */
+export interface GatewayHandlers {
+  connect(path: string, baudRate: number): void | Promise<void>
+  disconnect(): void | Promise<void>
+  sendCommand(command: string): void
+  jog(x: number, y: number, z: number, stepSize: number): void
+  zero(axis: 'X' | 'Y' | 'Z'): void
+  gotoWorkZero(): void
+  home(): void
+  unlock(): void
+  softReset(): void
+  runFile(lines: string[], startLine: number): void
+  pause(): void
+  resume(): void
+  cancel(): void
+  setPollInterval(ms: number): void
+  updateOscSettings(ip: string, port: number, enabled: boolean): void
+  revealFile(filePath: string): void
+  listPorts(): Promise<PortInfo[]>
+}
+
+export type ParseResult =
+  | { ok: true; message: RendererToMainMessage }
+  | { ok: false; error: string }
+
+/**
+ * 生の受信データを `rendererToMainMessageSchema` で検証する。
+ * 検証ロジックは Electron 版と WS 版で共通(設計書 §5)。ログ・破棄の扱いは呼び出し側に委ねる。
+ */
+export function parseRendererMessage(raw: unknown): ParseResult {
+  const parsed = rendererToMainMessageSchema.safeParse(raw)
+  if (!parsed.success) return { ok: false, error: parsed.error.message }
+  return { ok: true, message: parsed.data }
+}
+
+/**
+ * 検証済みメッセージを対応するハンドラへルーティングする。純粋なルーティングのみを行い、
+ * 例外は握りつぶさず呼び出し側(各 Gateway)の try/catch に委ねる。
+ */
+export async function dispatchRendererMessage(
+  message: RendererToMainMessage,
+  handlers: GatewayHandlers,
+): Promise<void> {
+  switch (message.type) {
+    case 'connect':
+      await handlers.connect(message.path, message.baudRate)
+      break
+    case 'disconnect':
+      await handlers.disconnect()
+      break
+    case 'send-command':
+      handlers.sendCommand(message.command)
+      break
+    case 'jog':
+      handlers.jog(message.x, message.y, message.z, message.stepSize)
+      break
+    case 'zero':
+      handlers.zero(message.axis)
+      break
+    case 'goto-work-zero':
+      handlers.gotoWorkZero()
+      break
+    case 'home':
+      handlers.home()
+      break
+    case 'unlock':
+      handlers.unlock()
+      break
+    case 'soft-reset':
+      handlers.softReset()
+      break
+    case 'run-file':
+      handlers.runFile(message.lines, message.startLine)
+      break
+    case 'pause':
+      handlers.pause()
+      break
+    case 'resume':
+      handlers.resume()
+      break
+    case 'cancel':
+      handlers.cancel()
+      break
+    case 'set-poll-interval':
+      handlers.setPollInterval(message.ms)
+      break
+    case 'update-osc-settings':
+      handlers.updateOscSettings(message.ip, message.port, message.enabled)
+      break
+    case 'reveal-file':
+      handlers.revealFile(message.filePath)
+      break
+  }
+}

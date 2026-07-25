@@ -3,38 +3,22 @@
  * Main→Rendererの状態pushも、ここから1本のチャンネルのみで配信する(変更があった場合のみ・間引いて送る)。
  */
 import { ipcMain, type BrowserWindow, type IpcMainEvent } from 'electron'
-import {
-  IPC_CHANNELS,
-  rendererToMainMessageSchema,
-  type AppState,
-  type PortInfo,
-  type RendererToMainMessage,
-} from '../../shared/ipcContract'
+import { IPC_CHANNELS, type AppState, type RendererToMainMessage } from '../../shared/ipcContract'
 import type { GrblState } from '../grbl/state'
+import {
+  dispatchRendererMessage,
+  parseRendererMessage,
+  type Gateway,
+  type GatewayHandlers,
+} from './dispatcher'
 
-export interface GatewayHandlers {
-  connect(path: string, baudRate: number): void | Promise<void>
-  disconnect(): void | Promise<void>
-  sendCommand(command: string): void
-  jog(x: number, y: number, z: number, stepSize: number): void
-  zero(axis: 'X' | 'Y' | 'Z'): void
-  gotoWorkZero(): void
-  home(): void
-  unlock(): void
-  softReset(): void
-  runFile(lines: string[], startLine: number): void
-  pause(): void
-  resume(): void
-  cancel(): void
-  setPollInterval(ms: number): void
-  updateOscSettings(ip: string, port: number, enabled: boolean): void
-  revealFile(filePath: string): void
-  listPorts(): Promise<PortInfo[]>
-}
+// 検証・ルーティング・ハンドラ契約は dispatcher.ts に集約(Electron/WS で共有)。
+// 後方互換のため、従来 gateway.ts から import していた型はここから再エクスポートする。
+export type { Gateway, GatewayHandlers } from './dispatcher'
 
 const DEFAULT_PUSH_INTERVAL_MS = 100
 
-export class IpcGateway {
+export class IpcGateway implements Gateway {
   private readonly win: BrowserWindow
   private readonly state: GrblState
   private readonly handlers: GatewayHandlers
@@ -72,66 +56,17 @@ export class IpcGateway {
   }
 
   private onDispatch = (_event: IpcMainEvent, raw: unknown): void => {
-    const parsed = rendererToMainMessageSchema.safeParse(raw)
-    if (!parsed.success) {
-      this.state.appendConsoleLine('info', `不正なメッセージを拒否しました: ${parsed.error.message}`)
+    const result = parseRendererMessage(raw)
+    if (!result.ok) {
+      this.state.appendConsoleLine('info', `不正なメッセージを拒否しました: ${result.error}`)
       return
     }
-    void this.handleMessage(parsed.data)
+    void this.handleMessage(result.message)
   }
 
   private async handleMessage(message: RendererToMainMessage): Promise<void> {
     try {
-      switch (message.type) {
-        case 'connect':
-          await this.handlers.connect(message.path, message.baudRate)
-          break
-        case 'disconnect':
-          await this.handlers.disconnect()
-          break
-        case 'send-command':
-          this.handlers.sendCommand(message.command)
-          break
-        case 'jog':
-          this.handlers.jog(message.x, message.y, message.z, message.stepSize)
-          break
-        case 'zero':
-          this.handlers.zero(message.axis)
-          break
-        case 'goto-work-zero':
-          this.handlers.gotoWorkZero()
-          break
-        case 'home':
-          this.handlers.home()
-          break
-        case 'unlock':
-          this.handlers.unlock()
-          break
-        case 'soft-reset':
-          this.handlers.softReset()
-          break
-        case 'run-file':
-          this.handlers.runFile(message.lines, message.startLine)
-          break
-        case 'pause':
-          this.handlers.pause()
-          break
-        case 'resume':
-          this.handlers.resume()
-          break
-        case 'cancel':
-          this.handlers.cancel()
-          break
-        case 'set-poll-interval':
-          this.handlers.setPollInterval(message.ms)
-          break
-        case 'update-osc-settings':
-          this.handlers.updateOscSettings(message.ip, message.port, message.enabled)
-          break
-        case 'reveal-file':
-          this.handlers.revealFile(message.filePath)
-          break
-      }
+      await dispatchRendererMessage(message, this.handlers)
     } catch (err) {
       this.state.appendConsoleLine('info', `操作の処理中にエラーが発生しました: ${String(err)}`)
     }

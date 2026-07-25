@@ -1,7 +1,8 @@
 import path from 'node:path'
-import { app, BrowserWindow, nativeImage } from 'electron'
+import { app, BrowserWindow, nativeImage, shell } from 'electron'
 import { IPC_CHANNELS } from '../shared/ipcContract'
 import { createApp, type App } from './app'
+import { IpcGateway } from './ipc/gateway'
 import { SerialTransport } from './serial/transport'
 
 const APP_ROOT = path.join(__dirname, '..')
@@ -35,7 +36,11 @@ function createWindow(): void {
     win.loadFile(path.join(RENDERER_DIST, 'index.html'))
   }
 
-  runningApp = createApp({ win, createTransport: () => new SerialTransport() })
+  runningApp = createApp({
+    createGateway: (state, handlers) => new IpcGateway(win!, state, handlers),
+    createTransport: () => new SerialTransport(),
+    revealFile: (filePath) => shell.showItemInFolder(filePath),
+  })
 
   win.on('enter-full-screen', () => win?.webContents.send(IPC_CHANNELS.fullscreenChanged, true))
   win.on('leave-full-screen', () => win?.webContents.send(IPC_CHANNELS.fullscreenChanged, false))
