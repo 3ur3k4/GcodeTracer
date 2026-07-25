@@ -129,3 +129,26 @@ export const IPC_CHANNELS = {
   listPorts: 'gcode-tracer:list-ports',
   fullscreenChanged: 'gcode-tracer:fullscreen-changed',
 } as const
+
+// ---------------------------------------------------------------------------
+// WebSocket 多重化エンベロープ(リモート運用モード / 設計書 §5)
+//
+// Electron 版が Electron IPC の複数チャンネルで扱う通信を、WebSocket 上では単一のテキストフレームに
+// `{ channel, ... }` として多重化する。チャンネル名は上記の論理識別子(dispatch / stateChanged /
+// listPorts)を流用する。このスキーマは Node/Electron 非依存で、server.ts(WsGateway)と
+// Renderer(WS クライアント)の双方から import される。
+// ---------------------------------------------------------------------------
+
+// クライアント → サーバ。サーバ側で必ずこのスキーマで検証してから処理する。
+export const wsClientMessageSchema = z.discriminatedUnion('channel', [
+  // ユーザー操作(ブラウザの window.api.dispatch と等価)
+  z.object({ channel: z.literal('dispatch'), payload: rendererToMainMessageSchema }),
+  // シリアルポート一覧の request/response(invoke 相当)。requestId で応答を相関させる。
+  z.object({ channel: z.literal('listPorts'), requestId: z.string().min(1) }),
+])
+export type WsClientMessage = z.infer<typeof wsClientMessageSchema>
+
+// サーバ → クライアント。サーバが構築し、クライアントは channel で振り分ける。
+export type WsServerMessage =
+  | { channel: 'stateChanged'; payload: AppState }
+  | { channel: 'listPorts'; requestId: string; payload: PortInfo[] }

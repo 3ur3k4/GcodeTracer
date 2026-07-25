@@ -7,9 +7,16 @@
   - `parseRendererMessage`: 生データを `shared/ipcContract.ts` の zodスキーマで検証する(検証ロジックの単一実装)。
   - `dispatchRendererMessage`: 検証済みメッセージを対応するハンドラへルーティングする。
   - `ipcMain` / `BrowserWindow` / WebSocket のいずれにも依存しない。Electron 版(`gateway.ts`)とリモート版(`WsGateway`, 予定)が共有する。
+- `statePush.ts`: 状態 push の「変化検知 + throttle + coalesce」ロジック(`StatePushThrottle`)。
+  - flush の実体(Electron IPC send / WebSocket broadcast)は注入で受け、push セマンティクスのみを単一実装で持つ。
+  - Electron 版(`gateway.ts`)とリモート版(`wsGateway.ts`)が共有する。
 - `gateway.ts`: Renderer⇄Mainの Electron IPC 境界(`Gateway` の Electron 実装)。
   - Renderer→Main: `dispatcher.ts` の検証・ルーティングを用いる。不正なメッセージは拒否する。
-  - Main→Renderer: `grbl/state.ts` の状態を1本のチャンネルのみで配信する。変更があった場合のみ・間引いて(throttle)push する。
+  - Main→Renderer: `grbl/state.ts` の状態を `StatePushThrottle` 経由で1本のチャンネルのみで配信する。
+- `wsGateway.ts`: リモート運用モードの Renderer⇄Main 境界(`Gateway` の WebSocket 実装)。
+  - `gateway.ts` の兄弟。検証・ルーティング(`dispatcher.ts`)と push(`statePush.ts`)を共有し、トランスポートのみ WebSocket に置き換える。
+  - 受信は `wsClientMessageSchema`(内部で `rendererToMainMessageSchema` を再利用)で検証。状態は全接続クライアントへ broadcast。
+  - `list-ports` は `requestId` 付き request/response(Electron の invoke 相当)。
 
 ## やってはいけないこと(不変条件)
 
