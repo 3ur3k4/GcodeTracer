@@ -24,9 +24,11 @@ const store = useAppStore()
 const gcodeFile = useGcodeFileStore()
 const ipc = useIpc()
 const control = useControl()
+// リモート(ブラウザ)運用かどうか。Electron では false。
+const isRemote = computed(() => control.isRemote.value)
 // リモートで制御権を持たない閲覧専用クライアントは機械操作を無効化する(サーバ側でも破棄されるが UI で明示)。
 // Electron は isRemote=false のため常に true。
-const canOperate = computed(() => !control.isRemote.value || control.iAmController.value)
+const canOperate = computed(() => !isRemote.value || control.iAmController.value)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const runActive = computed(() =>
@@ -99,7 +101,7 @@ function stop(): void {
 
 <template>
   <header class="toolbar">
-    <span class="appName" :class="{ fullscreen: isFullscreen }">Gcode Tracer</span>
+    <span class="appName" :class="{ fullscreen: isFullscreen, remote: isRemote }">Gcode Tracer</span>
     <div class="separator" />
     <AppTooltip text="GCodeファイルを開く">
       <button class="iconButton" aria-label="ファイルを開く" @click="openFile">
@@ -230,6 +232,10 @@ function stop(): void {
   padding: 0;
   width: 221px;
   text-align: center;
+}
+/* ブラウザ(リモート)にはトラフィックライトが無いため、その分の左余白を詰める */
+.appName.remote {
+  padding-left: 14px;
 }
 .hiddenInput {
   display: none;
