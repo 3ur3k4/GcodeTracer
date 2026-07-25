@@ -161,7 +161,30 @@ journalctl -u gcode-tracer -f   # ログ(stdout/stderr は journald に流れる
 
 ---
 
-## 8. トラブルシューティング
+## 8. 開発(HMR・即時反映)
+
+Pi 上でブラウザ UI を反復開発する場合、`dev:server` を使うと Vite の HMR(保存で即時反映)が効きます。VS Code / Cursor の **Remote-SSH** で Mac から Pi に入って編集すると快適です。
+
+```bash
+npm run dev:server
+```
+
+これは 2 プロセスを同時起動します:
+
+- **Vite dev サーバ**(`vite --mode server --host`): レンダラを HMR 付きで配信(既定 `5173`)。この `--mode server` では Electron を起動しません(ヘッドレス向け)。
+- **`server.ts`**(`tsx watch`): WS バックエンド(シリアル/状態/制御権)。`electron/`・`shared/`・`server.ts` を変更すると自動再起動します。
+
+ブラウザで `http://<pi-host>:5173` を開きます。ページは Vite(5173)から、WebSocket は `server.ts`(既定 `8080`)へ繋ぎます。この接続先ポートは [`.env.server`](../.env.server) の `VITE_WS_PORT` で指定します(`server.ts` の `--port` と一致させること)。
+
+補足:
+
+- HMR が効くのはレンダラ(`src/`)のみ。バックエンドの変更は `tsx watch` による**プロセス再起動**で反映されます(ブラウザは再接続)。
+- dev では `server.ts` の静的配信・SPA フォールバック・(将来の)HTTPS 経路は通りません。**デプロイ前に一度は本番の `npm run build` + `npm run server` で確認**してください。
+- 本番ビルドでは `VITE_WS_PORT` は読み込まれず、ページと同一オリジンへ WebSocket 接続します(挙動は従来どおり)。
+
+---
+
+## 9. トラブルシューティング
 
 | 症状 | 対処 |
 |---|---|

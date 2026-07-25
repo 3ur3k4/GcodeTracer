@@ -9,7 +9,15 @@ import { createWsApi } from './wsClient'
 
 export function ensureApi(): void {
   if ((window as { api?: unknown }).api) return
+  window.api = createWsApi(resolveWsUrl())
+}
+
+function resolveWsUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const url = `${protocol}//${window.location.host}`
-  window.api = createWsApi(url)
+  // dev:server(`vite --mode server`)時は、ページを配信する Vite dev サーバと WS バックエンド
+  // (server.ts)がポート違いになる。VITE_WS_PORT が注入されていれば同一ホストのそのポートへ繋ぐ。
+  // 本番(server.ts が dist を配信)では VITE_WS_PORT は未定義 → 同一オリジンへ接続(従来どおり)。
+  const devWsPort = import.meta.env.VITE_WS_PORT
+  if (devWsPort) return `${protocol}//${window.location.hostname}:${devWsPort}`
+  return `${protocol}//${window.location.host}`
 }
