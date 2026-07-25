@@ -5,6 +5,7 @@
 本書は、GRBL Gコードセンダーアプリケーション「Gcode Tracer」の要件定義書である。
 
 - プロジェクト名: **Gcode Tracer**
+- 関連設計: Raspberry Pi 5 上でヘッドレスのマシン制御サーバとして常駐させ、ブラウザから同一 UI を操作するリモート運用モードの設計は [`raspi_remote_design.md`](./raspi_remote_design.md) を参照(設計段階・未実装)。
 
 ## 1. 目的
 
