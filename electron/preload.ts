@@ -5,7 +5,17 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, LOCAL_CONTROL_ID } from '../shared/ipcContract'
 import type { AppState, PortInfo, RendererToMainMessage } from '../shared/ipcContract'
 
+/** クライアント境界の実装種別。リモート運用(ブラウザ)判定の一次情報(設計書 §4)。 */
+export type ClientMode = 'electron' | 'remote'
+
 const api = {
+  // Electron 版は preload 経由の IPC。リモート版(src/remote/wsClient.ts)は 'remote' を返す。
+  mode: 'electron' as ClientMode,
+  // クライアント⇄Main の接続状態。Electron の IPC は常時接続なので即座に true を返して終わり。
+  onLink(callback: (connected: boolean) => void): () => void {
+    callback(true)
+    return () => {}
+  },
   dispatch(message: RendererToMainMessage): void {
     ipcRenderer.send(IPC_CHANNELS.dispatch, message)
   },

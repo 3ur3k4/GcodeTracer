@@ -3,11 +3,14 @@
  *
  * 自分の clientId(window.api.onControlId 経由: Electron は LOCAL_CONTROL_ID、リモートは hello の値)と
  * AppState.control.holderId を比較し、「自分が制御中か」「制御権が空いているか」を導出する。
- * Electron 版では holderId も自分の id も LOCAL_CONTROL_ID なので isRemote=false・常に制御中となり、
- * 制御 UI は表示されない(単一ローカル利用のため)。
+ * Electron 版では holderId も自分の id も LOCAL_CONTROL_ID なので常に制御中となり、制御 UI は
+ * 表示されない(単一ローカル利用のため)。
+ *
+ * リモートかどうかの判定は `window.api.mode`(境界実装そのものが持つ種別)で行う。clientId は WS の
+ * hello 受信まで届かないため、これを判定に使うと未接続時に Electron と区別がつかなくなる。接続状態は
+ * `linkConnected` として別に公開し、UI が「未接続」を明示できるようにする。
  */
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { LOCAL_CONTROL_ID } from '@shared/ipcContract'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
 
@@ -15,20 +18,25 @@ export function useControl() {
   const store = useAppStore()
   const ipc = useIpc()
   const myClientId = ref<string | null>(null)
-  let dispose: (() => void) | null = null
+  const linkConnected = ref(false)
+  const disposers: Array<() => void> = []
 
   onMounted(() => {
-    dispose = window.api.onControlId((id) => {
-      myClientId.value = id
-    })
+    disposers.push(
+      window.api.onControlId((id) => {
+        myClientId.value = id
+      }),
+      window.api.onLink((connected) => {
+        linkConnected.value = connected
+      }),
+    )
   })
   onUnmounted(() => {
-    dispose?.()
-    dispose = null
+    for (const dispose of disposers.splice(0)) dispose()
   })
 
-  // リモート運用(ブラウザ)かどうか。Electron は LOCAL_CONTROL_ID なので false。
-  const isRemote = computed(() => myClientId.value !== null && myClientId.value !== LOCAL_CONTROL_ID)
+  // リモート運用(ブラウザ)かどうか。境界実装の種別で決まり、接続状態には左右されない。
+  const isRemote = computed(() => window.api.mode === 'remote')
   const holderId = computed(() => store.control.holderId)
   const iAmController = computed(
     () => myClientId.value !== null && myClientId.value === holderId.value,
@@ -37,6 +45,7 @@ export function useControl() {
 
   return {
     isRemote,
+    linkConnected,
     iAmController,
     controlAvailable,
     holderId,

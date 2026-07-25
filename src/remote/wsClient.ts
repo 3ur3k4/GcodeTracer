@@ -23,6 +23,7 @@ const RECONNECT_DELAY_MS = 1000
 export function createWsApi(url: string): GcodeTracerApi {
   const stateListeners = new Set<(state: AppState) => void>()
   const controlIdListeners = new Set<(clientId: string) => void>()
+  const linkListeners = new Set<(connected: boolean) => void>()
   const pendingListPorts = new Map<string, { resolve: (ports: PortInfo[]) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   // 未接続中に送ろうとしたフレームを貯め、open 時に flush する。
   const outbox: string[] = []
@@ -30,17 +31,29 @@ export function createWsApi(url: string): GcodeTracerApi {
   let lastState: AppState | null = null
   // hello で受領した自分の clientId。再接続のたびに新しい値になる(旧接続の制御権は自動解放済み)。
   let myClientId: string | null = null
+  // WS の接続状態。切断中は操作が届かないため UI に明示する(ControlChip)。
+  let linkConnected = false
   let socket: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let requestCounter = 0
 
+  function setLinkConnected(connected: boolean): void {
+    if (linkConnected === connected) return
+    linkConnected = connected
+    for (const listener of linkListeners) listener(connected)
+  }
+
   function connect(): void {
     socket = new WebSocket(url)
     socket.onopen = () => {
+      setLinkConnected(true)
       for (const frame of outbox.splice(0)) socket?.send(frame)
     }
     socket.onmessage = (event) => onFrame(String(event.data))
-    socket.onclose = () => scheduleReconnect()
+    socket.onclose = () => {
+      setLinkConnected(false)
+      scheduleReconnect()
+    }
     socket.onerror = () => socket?.close()
   }
 
@@ -84,6 +97,13 @@ export function createWsApi(url: string): GcodeTracerApi {
   connect()
 
   return {
+    mode: 'remote',
+    onLink(callback) {
+      linkListeners.add(callback)
+      // 購読時点の状態を即座に届ける(接続前に購読されるのが通常)。
+      callback(linkConnected)
+      return () => linkListeners.delete(callback)
+    },
     dispatch(message) {
       send({ channel: 'dispatch', payload: message })
     },
