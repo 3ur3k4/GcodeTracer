@@ -133,6 +133,8 @@ CLAUDE.md の「IPC 境界は単一窓口」原則は、`gateway.ts` を**トラ
 
 ## 11. 実装ロードマップ(段階)
 
+> 実装状況(2026-07-25 時点): 第1〜7段は実装済み(typecheck / test green・macOS 上で Electron 版同挙動・素の Node でサーバ起動と WS/制御権フローを確認)。第8段のうち serialport の2系統ビルド分離(`scripts/postinstall.cjs`)と起動方式・ドキュメント整備は完了。**Pi 実機での動作検証のみ未実施(要ハードウェア)**。実運用手順は [`raspi_remote_setup.md`](./raspi_remote_setup.md)。
+
 1. **契約層の共通化**: `rendererToMainMessageSchema` 検証を Electron/WS 双方から呼べるユーティリティに整理。
 2. **`createApp` の DI 拡張**: `win` 依存を除去し Gateway 生成を注入(§4.1 案A)。既存 Electron 版が同挙動で通ることを確認。
 3. **`WsGateway` 実装**: `IpcGateway` と同一の push スロットル/検証を WebSocket で実装。

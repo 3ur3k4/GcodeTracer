@@ -91,6 +91,18 @@ npm run package  # TypeCheck → Vite build → electron-builder
 # release/ に dmg と zip が生成される
 ```
 
+### リモート運用モード（Raspberry Pi 5 / ヘッドレス + ブラウザ UI）
+
+同一コードベースで、Pi をヘッドレスの GRBL 制御サーバとして常駐させ、Mac 等のブラウザから同一 UI を操作できます（Electron 版と両立。CNC.js 相当の運用形態）。
+
+```bash
+npm run build    # dist/(Vue) と dist-electron/server.js(サーバ) を生成
+npm run server   # node dist-electron/server.js を前景起動（既定 0.0.0.0:8080）
+node dist-electron/server.js --list-ports   # 接続前のシリアルデバイス確認
+```
+
+ブラウザで `http://<pi-host>:8080` を開くと同一 UI が表示されます。制御権を持つ 1 クライアントのみ操作でき、他は閲覧専用です。詳細な手順は [`docs/raspi_remote_setup.md`](./docs/raspi_remote_setup.md)、設計は [`docs/raspi_remote_design.md`](./docs/raspi_remote_design.md) を参照してください。
+
 ### テスト
 
 ```bash

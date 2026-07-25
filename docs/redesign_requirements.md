@@ -165,7 +165,11 @@ type RendererToMainMessage =
   | { type: 'cancel' }
   | { type: 'set-poll-interval'; ms: number }
   | { type: 'update-osc-settings'; ip: string; port: number; enabled: boolean }
+  | { type: 'acquire-control' }   // リモート運用: 制御権の取得（設計は raspi_remote_design.md §8）
+  | { type: 'release-control' }   // リモート運用: 制御権の解放
 ```
+
+`acquire-control` / `release-control` は接続スコープの操作のため、`GatewayHandlers`（機械操作のハンドラ契約）ではなく各 Gateway（Electron: `ipc/gateway.ts`、リモート: `ipc/wsGateway.ts`）が接続情報付きで処理する。
 
 **Main → Renderer(状態の単一push、例)**
 
@@ -183,8 +187,13 @@ interface AppState {
     lines: ConsoleLine[]  // 最大500行（超過分は先頭から削除）
     hasError: boolean     // error:/ALARM: 行が存在するとtrue。アンロック($X)後にfalseへリセット
   }
+  control: {              // リモート運用: 制御権の保持者（設計は raspi_remote_design.md §8）
+    holderId: string | null  // 制御権を持つクライアントの識別子。null=未保持。単一保持者(state.ts)が管理
+  }
 }
 ```
+
+`control.holderId` は Electron 版では常に `LOCAL_CONTROL_ID`（単一ローカルクライアントに `ipc/gateway.ts` が自動付与）。リモート版では接続クライアントが `acquire-control` で取得した `clientId` が入り、解放・切断で `null` に戻る。
 
 フィードレート/スピンドル速度は本フェーズの`AppState`には含めない(スコープ外)。`grbl/parser.ts`がステータス報告の`FS:`フィールドを内部的に保持すること自体は妨げないが、UIへの露出は対象外とする。
 

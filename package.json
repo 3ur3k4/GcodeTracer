@@ -12,7 +12,7 @@
     "package": "npm run build && electron-builder",
     "typecheck": "tsc -p tsconfig.node.json --noEmit && vue-tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
-    "postinstall": "electron-rebuild -f -w serialport"
+    "postinstall": "node scripts/postinstall.cjs"
   },
   "build": {
     "appId": "com.gcodetracer.app",

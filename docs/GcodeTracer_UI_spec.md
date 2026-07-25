@@ -111,6 +111,7 @@
 | — | セパレーター (1px × 24px) | — | — |
 | Soft Reset | `TriangleAlert` | 常時 | `0x18` 送信 |
 | — | Spacer（flex: 1） | — | 右側要素を右端に押し出す |
+| Control Chip | 制御権表示/取得/解放 | **リモート運用時のみ表示** | 制御権の取得・解放（後述） |
 | Settings | `Settings` | 常時 | Settings Drawer のトグル |
 
 - **Run ボタン**: 塗りつぶしスタイル（bg `--accent`・border `--accent`・icon color `--surface`）
@@ -142,6 +143,19 @@ Toolbar のボタンは `v-if` による出し入れを原則として行わな�
 
 - 進捗バー: 幅110px・高さ2px・color `--accent`
 - ラベル: `{percent}% ({currentLine} / {totalLines})`、`font-mono`・11px・color `--ts`
+
+#### 制御権チップ（Control Chip・リモート運用時のみ）
+
+リモート運用モード（Raspberry Pi + ブラウザ）では複数クライアントが同時接続しうるため、制御権を持つ 1 クライアントのみが機械操作でき、他は閲覧専用とする（設計は [`raspi_remote_design.md`](./raspi_remote_design.md) §8）。Spacer 右・Settings ボタンの左に `ControlChip` を表示する。
+
+- **判定**: 自分の `clientId`（`window.api.onControlId`。Electron は `LOCAL_CONTROL_ID`、リモートは接続時の `hello` で受領）と `AppState.control.holderId` を比較する。
+- **Electron 版では非表示**（`isRemote = false`）。単一ローカル利用のため制御権は常に自分が保持する。
+- **表示 3 状態**:
+  - 自分が制御中: 緑ドット + 「制御中」+ `解放` ボタン（`release-control`）
+  - 制御権が空き: 「閲覧のみ」+ `制御権を取得` ボタン（`acquire-control`、`--accent` 枠）
+  - 他クライアントが制御中: `--warning` ドット + 「他クライアントが制御中（閲覧のみ）」（ボタンなし）
+- **取得は先着優先**（奥取不可）。保持者が解放・切断すると空く。
+- **閲覧専用時の操作抑止**: リモートで制御権を持たない間は、ジョブ制御（Run/Pause/Stop）・Home・Unlock・Soft Reset の各ボタンを `disabled` にする（`canOperate = !isRemote || iAmController`）。サーバ側でも非保持クライアントの操作は破棄されるが、UI 上でも明示する。ファイル操作・パネル/設定の開閉は閲覧専用でも可能。
 
 #### ボタン共通仕様
 
