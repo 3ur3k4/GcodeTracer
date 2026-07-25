@@ -8,11 +8,16 @@
  * - シリアルを直接叩く第2経路を作らない。全クライアント操作は GatewayHandlers を経由してのみコアへ届く。
  * - 状態は単一チャンネル(stateChanged)の throttled スナップショットとして全接続クライアントへ broadcast する。
  * - 受信メッセージは必ず wsClientMessageSchema(内部で rendererToMainMessageSchema を再利用)で検証する。
+ *
+ * 制御権ポリシー(設計書 §8):
+ * - 接続ごとに clientId を割り当て、hello で通知する。制御権を持つ 1 クライアントのみ操作でき、他は閲覧専用。
+ * - 制御権は state.ts が単一管理する(holderId)。取得は先着優先(奥取不可)、解放/切断で null に戻す。
  */
 import type { WebSocket, WebSocketServer } from 'ws'
 import {
   wsClientMessageSchema,
   type PortInfo,
+  type RendererToMainMessage,
   type WsServerMessage,
 } from '../../shared/ipcContract'
 import type { GrblState } from '../grbl/state'
@@ -26,7 +31,9 @@ export class WsGateway implements Gateway {
   private readonly state: GrblState
   private readonly handlers: GatewayHandlers
   private readonly push: StatePushThrottle
-  private readonly clients = new Set<WebSocket>()
+  // socket → clientId。制御権照合と切断時の自動解放に使う。
+  private readonly clients = new Map<WebSocket, string>()
+  private clientCounter = 0
 
   private unsubscribeState: (() => void) | null = null
 
@@ -54,17 +61,28 @@ export class WsGateway implements Gateway {
     this.unsubscribeState?.()
     this.unsubscribeState = null
     this.push.stop()
-    for (const socket of this.clients) socket.close()
+    for (const socket of this.clients.keys()) socket.close()
     this.clients.clear()
   }
 
   private onConnection = (socket: WebSocket): void => {
-    this.clients.add(socket)
+    const clientId = `c-${++this.clientCounter}`
+    this.clients.set(socket, clientId)
     socket.on('message', (data: unknown) => this.onMessage(socket, data))
-    socket.on('close', () => this.clients.delete(socket))
-    socket.on('error', () => this.clients.delete(socket))
-    // 接続直後に現在のスナップショットを送る(ブラウザ onState の初回受信に相当)。
+    socket.on('close', () => this.onDisconnect(socket))
+    socket.on('error', () => this.onDisconnect(socket))
+    // 接続直後に clientId(hello)と現在のスナップショットを送る。
+    this.sendTo(socket, { channel: 'hello', clientId })
     this.sendTo(socket, { channel: 'stateChanged', payload: this.state.getState() })
+  }
+
+  private onDisconnect(socket: WebSocket): void {
+    const clientId = this.clients.get(socket)
+    this.clients.delete(socket)
+    // 制御クライアントが切断されたら制御権を解放する(設計書 §8: ジョブは継続、自動 Feed Hold はしない)。
+    if (clientId !== undefined && this.state.getControlHolder() === clientId) {
+      this.state.setControlHolder(null)
+    }
   }
 
   private onMessage(socket: WebSocket, data: unknown): void {
@@ -84,14 +102,36 @@ export class WsGateway implements Gateway {
 
     const message = parsed.data
     if (message.channel === 'listPorts') {
+      // ポート一覧は読み取り専用。制御権に関わらず応答する。
       void this.handleListPorts(socket, message.requestId)
       return
     }
     // channel === 'dispatch': payload は wsClientMessageSchema 内で rendererToMainMessageSchema により検証済み。
-    void this.handleDispatch(message.payload)
+    this.handleDispatch(socket, message.payload)
   }
 
-  private async handleDispatch(message: Parameters<typeof dispatchRendererMessage>[0]): Promise<void> {
+  private handleDispatch(socket: WebSocket, message: RendererToMainMessage): void {
+    const clientId = this.clients.get(socket)
+    if (clientId === undefined) return
+
+    // 制御権の取得/解放は接続スコープの操作。機械操作より先にここで処理する。
+    if (message.type === 'acquire-control') {
+      // 先着優先: 誰も保持していないときのみ取得できる(奥取不可)。
+      if (this.state.getControlHolder() === null) this.state.setControlHolder(clientId)
+      return
+    }
+    if (message.type === 'release-control') {
+      if (this.state.getControlHolder() === clientId) this.state.setControlHolder(null)
+      return
+    }
+
+    // それ以外の機械操作は制御権を持つクライアントのみ許可(閲覧専用クライアントは破棄)。
+    if (this.state.getControlHolder() !== clientId) return
+
+    void this.routeDispatch(message)
+  }
+
+  private async routeDispatch(message: RendererToMainMessage): Promise<void> {
     try {
       await dispatchRendererMessage(message, this.handlers)
     } catch (err) {
@@ -112,7 +152,7 @@ export class WsGateway implements Gateway {
 
   private broadcast(message: WsServerMessage): void {
     const json = JSON.stringify(message)
-    for (const socket of this.clients) {
+    for (const socket of this.clients.keys()) {
       if (socket.readyState === socket.OPEN) socket.send(json)
     }
   }

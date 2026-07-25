@@ -2,7 +2,7 @@
  * contextBridgeで`window.api`のみを公開する。Node API・ipcRendererそのものはRendererに渡さない。
  */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
-import { IPC_CHANNELS } from '../shared/ipcContract'
+import { IPC_CHANNELS, LOCAL_CONTROL_ID } from '../shared/ipcContract'
 import type { AppState, PortInfo, RendererToMainMessage } from '../shared/ipcContract'
 
 const api = {
@@ -24,6 +24,12 @@ const api = {
   },
   getPathForFile(file: File): string {
     return webUtils.getPathForFile(file)
+  },
+  // Electron は単一ローカルクライアント。常に LOCAL_CONTROL_ID を自分の識別子として返す
+  // (IpcGateway が同じ値を制御権に自動付与するため、UI は常に「自分が制御中」と判定する / 設計書 §8)。
+  onControlId(callback: (clientId: string) => void): () => void {
+    callback(LOCAL_CONTROL_ID)
+    return () => {}
   },
 }
 

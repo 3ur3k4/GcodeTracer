@@ -15,6 +15,7 @@ export const useAppStore = defineStore('app', () => {
   const job = reactive<AppState['job']>(structuredClone(initialAppState.job))
   const osc = reactive<AppState['osc']>(structuredClone(initialAppState.osc))
   const consoleState = reactive<AppState['console']>(structuredClone(initialAppState.console))
+  const control = reactive<AppState['control']>(structuredClone(initialAppState.control))
 
   // Renderer-only serial form state — persists across Settings Drawer open/close cycles
   const serialForm = reactive({ path: '', baudRate: 115200, pollIntervalMs: 100 })
@@ -27,6 +28,7 @@ export const useAppStore = defineStore('app', () => {
     Object.assign(job, next.job)
     Object.assign(osc, next.osc)
     Object.assign(consoleState, next.console)
+    Object.assign(control, next.control)
   }
 
   /** App.vueのonMountedから一度だけ呼ぶ。返り値はunmount時に呼ぶ解除関数 */
@@ -40,5 +42,5 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  return { connection, grbl, job, osc, console: consoleState, serialForm, init }
+  return { connection, grbl, job, osc, console: consoleState, control, serialForm, init }
 })

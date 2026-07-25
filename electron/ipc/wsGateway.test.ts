@@ -37,13 +37,24 @@ class FakeSocket {
     for (const cb of this.listeners.get(event) ?? []) cb(arg)
   }
 
-  /** テスト補助: サーバへメッセージを送ったことにする。 */
   clientSend(message: WsClientMessage): void {
     this.emit('message', JSON.stringify(message))
   }
 
   sentMessages(): WsServerMessage[] {
     return this.sent.map((s) => JSON.parse(s) as WsServerMessage)
+  }
+
+  /** hello で受領した自分の clientId。 */
+  clientId(): string {
+    const hello = this.sentMessages().find((m) => m.channel === 'hello')
+    if (!hello || hello.channel !== 'hello') throw new Error('hello を受信していません')
+    return hello.clientId
+  }
+
+  latestState() {
+    const states = this.sentMessages().filter((m) => m.channel === 'stateChanged')
+    return states.at(-1)
   }
 }
 
@@ -90,55 +101,30 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
 function setup(handlers: GatewayHandlers, pushIntervalMs = 0) {
   const state = new GrblState()
   const server = new FakeServer()
-  const gateway = new WsGateway(
-    server as unknown as WebSocketServer,
-    state,
-    handlers,
-    pushIntervalMs,
-  )
+  const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, pushIntervalMs)
   gateway.start()
-  return { state, server, gateway }
+  const connect = (socket: FakeSocket) => server.connect(socket as unknown as WebSocket & FakeSocket)
+  return { state, server, gateway, connect }
 }
 
-describe('WsGateway', () => {
-  it('接続直後に現在の状態スナップショットを送る', () => {
-    const { server } = setup(makeHandlers())
+describe('WsGateway 基本', () => {
+  it('接続直後に hello(clientId)と状態スナップショットを送る', () => {
+    const { connect } = setup(makeHandlers())
     const socket = new FakeSocket()
-    server.connect(socket)
+    connect(socket)
 
     const msgs = socket.sentMessages()
-    expect(msgs).toHaveLength(1)
-    expect(msgs[0].channel).toBe('stateChanged')
-    expect(msgs[0]).toMatchObject({ payload: { connection: { connected: false } } })
+    expect(msgs[0].channel).toBe('hello')
+    expect(msgs[1].channel).toBe('stateChanged')
+    expect(msgs[1]).toMatchObject({ payload: { connection: { connected: false } } })
+    expect(socket.clientId()).toMatch(/^c-\d+$/)
   })
 
-  it('dispatch を検証済みで対応ハンドラへルーティングする', () => {
-    const handlers = makeHandlers()
-    const { server } = setup(handlers)
-    const socket = new FakeSocket()
-    server.connect(socket as unknown as WebSocket & FakeSocket)
-
-    socket.clientSend({ channel: 'dispatch', payload: { type: 'jog', x: 1, y: 0, z: 0, stepSize: 5 } })
-    expect(handlers.jog).toHaveBeenCalledWith(1, 0, 0, 5)
-  })
-
-  it('不正な dispatch ペイロードは拒否しハンドラを呼ばない', () => {
-    const handlers = makeHandlers()
-    const { server, state } = setup(handlers)
-    const socket = new FakeSocket()
-    server.connect(socket as unknown as WebSocket & FakeSocket)
-
-    // stepSize が負(スキーマ違反)
-    socket.emit('message', JSON.stringify({ channel: 'dispatch', payload: { type: 'jog', x: 1, y: 0, z: 0, stepSize: -1 } }))
-    expect(handlers.jog).not.toHaveBeenCalled()
-    expect(state.getState().console.lines.some((l) => l.text.includes('不正なWSメッセージ'))).toBe(true)
-  })
-
-  it('listPorts に requestId 付きで応答する', async () => {
+  it('listPorts は制御権に関わらず requestId 付きで応答する', async () => {
     const handlers = makeHandlers({ listPorts: vi.fn(async () => [{ path: '/dev/ttyUSB0' }]) })
-    const { server } = setup(handlers)
+    const { connect } = setup(handlers)
     const socket = new FakeSocket()
-    server.connect(socket as unknown as WebSocket & FakeSocket)
+    connect(socket)
 
     socket.clientSend({ channel: 'listPorts', requestId: 'req-1' })
     await Promise.resolve()
@@ -148,20 +134,99 @@ describe('WsGateway', () => {
     expect(reply).toEqual({ channel: 'listPorts', requestId: 'req-1', payload: [{ path: '/dev/ttyUSB0' }] })
   })
 
+  it('不正な dispatch ペイロードはスキーマ検証で拒否する', () => {
+    const handlers = makeHandlers()
+    const { connect, state } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.emit('message', JSON.stringify({ channel: 'dispatch', payload: { type: 'jog', x: 1, y: 0, z: 0, stepSize: -1 } }))
+    expect(handlers.jog).not.toHaveBeenCalled()
+    expect(state.getState().console.lines.some((l) => l.text.includes('不正なWSメッセージ'))).toBe(true)
+  })
+
   it('状態変化を全接続クライアントへ broadcast する', () => {
-    const { server, state } = setup(makeHandlers(), 0)
+    const { connect, state } = setup(makeHandlers(), 0)
     const a = new FakeSocket()
     const b = new FakeSocket()
-    server.connect(a as unknown as WebSocket & FakeSocket)
-    server.connect(b as unknown as WebSocket & FakeSocket)
+    connect(a)
+    connect(b)
 
     state.setConnection({ connected: true, port: '/dev/ttyUSB0', baudRate: 115200 })
 
-    // 初回スナップショット + 変化 broadcast の2通
-    const aStates = a.sentMessages().filter((m) => m.channel === 'stateChanged')
-    const bStates = b.sentMessages().filter((m) => m.channel === 'stateChanged')
-    expect(aStates.length).toBeGreaterThanOrEqual(2)
-    expect(bStates.length).toBeGreaterThanOrEqual(2)
-    expect(aStates.at(-1)).toMatchObject({ payload: { connection: { connected: true } } })
+    expect(a.latestState()).toMatchObject({ payload: { connection: { connected: true } } })
+    expect(b.latestState()).toMatchObject({ payload: { connection: { connected: true } } })
+  })
+})
+
+describe('WsGateway 制御権ポリシー', () => {
+  it('制御権を持たないクライアントの機械操作は破棄される(閲覧専用)', () => {
+    const handlers = makeHandlers()
+    const { connect } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'jog', x: 1, y: 0, z: 0, stepSize: 5 } })
+    expect(handlers.jog).not.toHaveBeenCalled()
+  })
+
+  it('acquire-control で制御権を取得すると操作が通り、holderId が push される', () => {
+    const handlers = makeHandlers()
+    const { connect } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(socket.latestState()).toMatchObject({ payload: { control: { holderId: socket.clientId() } } })
+
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'jog', x: 1, y: 0, z: 0, stepSize: 5 } })
+    expect(handlers.jog).toHaveBeenCalledWith(1, 0, 0, 5)
+  })
+
+  it('先着優先: 保持中は別クライアントが acquire しても奪えない', () => {
+    const handlers = makeHandlers()
+    const { connect } = setup(handlers)
+    const a = new FakeSocket()
+    const b = new FakeSocket()
+    connect(a)
+    connect(b)
+
+    a.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    const holderAfterA = a.clientId()
+    b.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+
+    // 依然として a が保持者。b の操作は通らない。
+    expect(b.latestState()).toMatchObject({ payload: { control: { holderId: holderAfterA } } })
+    b.clientSend({ channel: 'dispatch', payload: { type: 'home' } })
+    expect(handlers.home).not.toHaveBeenCalled()
+  })
+
+  it('release-control で解放すると別クライアントが取得できる', () => {
+    const handlers = makeHandlers()
+    const { connect, state } = setup(handlers)
+    const a = new FakeSocket()
+    const b = new FakeSocket()
+    connect(a)
+    connect(b)
+
+    a.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    a.clientSend({ channel: 'dispatch', payload: { type: 'release-control' } })
+    expect(state.getControlHolder()).toBeNull()
+
+    b.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(state.getControlHolder()).toBe(b.clientId())
+  })
+
+  it('制御クライアントの切断で制御権が自動解放される(ジョブは継続=state は無変更)', () => {
+    const handlers = makeHandlers()
+    const { connect, state } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(state.getControlHolder()).toBe(socket.clientId())
+
+    socket.close()
+    expect(state.getControlHolder()).toBeNull()
   })
 })

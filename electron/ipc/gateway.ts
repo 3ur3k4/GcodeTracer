@@ -3,7 +3,7 @@
  * Main→Rendererの状態pushも、ここから1本のチャンネルのみで配信する(変更があった場合のみ・間引いて送る)。
  */
 import { ipcMain, type BrowserWindow, type IpcMainEvent } from 'electron'
-import { IPC_CHANNELS, type RendererToMainMessage } from '../../shared/ipcContract'
+import { IPC_CHANNELS, LOCAL_CONTROL_ID, type RendererToMainMessage } from '../../shared/ipcContract'
 import type { GrblState } from '../grbl/state'
 import {
   dispatchRendererMessage,
@@ -37,6 +37,8 @@ export class IpcGateway implements Gateway {
   start(): void {
     ipcMain.on(IPC_CHANNELS.dispatch, this.onDispatch)
     ipcMain.handle(IPC_CHANNELS.listPorts, () => this.handlers.listPorts())
+    // Electron は単一ローカルクライアント。制御権を自動付与し、常に「自分が制御中」とする(設計書 §8)。
+    this.state.setControlHolder(LOCAL_CONTROL_ID)
     this.unsubscribeState = this.state.onChange((state) => this.push.schedule(state))
     this.push.schedule(this.state.getState())
   }

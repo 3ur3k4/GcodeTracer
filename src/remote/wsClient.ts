@@ -22,11 +22,14 @@ const RECONNECT_DELAY_MS = 1000
 
 export function createWsApi(url: string): GcodeTracerApi {
   const stateListeners = new Set<(state: AppState) => void>()
+  const controlIdListeners = new Set<(clientId: string) => void>()
   const pendingListPorts = new Map<string, { resolve: (ports: PortInfo[]) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
   // 未接続中に送ろうとしたフレームを貯め、open 時に flush する。
   const outbox: string[] = []
   // 直近の状態スナップショット。遅れて購読した listener にも即座に届けるためキャッシュする。
   let lastState: AppState | null = null
+  // hello で受領した自分の clientId。再接続のたびに新しい値になる(旧接続の制御権は自動解放済み)。
+  let myClientId: string | null = null
   let socket: WebSocket | null = null
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let requestCounter = 0
@@ -56,7 +59,10 @@ export function createWsApi(url: string): GcodeTracerApi {
     } catch {
       return
     }
-    if (message.channel === 'stateChanged') {
+    if (message.channel === 'hello') {
+      myClientId = message.clientId
+      for (const listener of controlIdListeners) listener(message.clientId)
+    } else if (message.channel === 'stateChanged') {
       lastState = message.payload
       for (const listener of stateListeners) listener(message.payload)
     } else if (message.channel === 'listPorts') {
@@ -101,6 +107,12 @@ export function createWsApi(url: string): GcodeTracerApi {
     // フルスクリーン切替は Electron ウィンドウ機能。ブラウザでは非対応(no-op / 発火しない)。
     onFullscreen() {
       return () => {}
+    },
+    onControlId(callback) {
+      controlIdListeners.add(callback)
+      // 既に hello を受領済みなら即座に届ける。再接続時は新しい id で再度発火する。
+      if (myClientId !== null) callback(myClientId)
+      return () => controlIdListeners.delete(callback)
     },
     // ブラウザの File にローカル絶対パスは存在しない。実行はファイル内容(lines)を送る方式で成立する(設計書 §6)。
     getPathForFile() {

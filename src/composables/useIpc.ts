@@ -64,5 +64,11 @@ export function useIpc() {
     revealFile(filePath: string): void {
       dispatch({ type: 'reveal-file', filePath })
     },
+    acquireControl(): void {
+      dispatch({ type: 'acquire-control' })
+    },
+    releaseControl(): void {
+      dispatch({ type: 'release-control' })
+    },
   }
 }

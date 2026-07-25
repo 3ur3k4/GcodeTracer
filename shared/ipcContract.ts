@@ -36,6 +36,10 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
     enabled: z.boolean(),
   }),
   z.object({ type: z.literal('reveal-file'), filePath: z.string().min(1) }),
+  // 制御権の明示的な取得/解放(リモート運用の同時接続ポリシー / 設計書 §8)。
+  // 接続スコープの操作のため、GatewayHandlers ではなく各 Gateway が接続情報付きで処理する。
+  z.object({ type: z.literal('acquire-control') }),
+  z.object({ type: z.literal('release-control') }),
 ])
 
 export type RendererToMainMessage = z.infer<typeof rendererToMainMessageSchema>
@@ -103,6 +107,13 @@ export const appStateSchema = z.object({
     lines: z.array(consoleLineSchema),
     hasError: z.boolean(),
   }),
+  // 制御権を保持するクライアントの識別子(設計書 §8)。null = 誰も保持していない。
+  // 単一保持者(state.ts)が管理し、全クライアントへ push される。各クライアントは
+  // 自分の clientId(hello で受領)と holderId を比較して操作可否を判定する。
+  // Electron 版は常に LOCAL_CONTROL_ID が入る(単一ローカル利用のため自動付与)。
+  control: z.object({
+    holderId: z.string().nullable(),
+  }),
 })
 
 export type AppState = z.infer<typeof appStateSchema>
@@ -117,7 +128,12 @@ export const initialAppState: AppState = {
   job: { running: false, paused: false, currentLine: 0, sentLine: 0, totalLines: 0 },
   osc: { ip: '127.0.0.1', port: 9000, enabled: false },
   console: { lines: [], hasError: false },
+  control: { holderId: null },
 }
+
+// Electron 版(単一ローカル利用)で IpcGateway が自動付与する制御権 clientId。
+// preload.ts の onControlId もこの値を返し、Electron の UI は常に「自分が制御中」と判定する。
+export const LOCAL_CONTROL_ID = 'local'
 
 // ---------------------------------------------------------------------------
 // IPCチャンネル名(preload.ts / gateway.ts で共有)
@@ -150,5 +166,7 @@ export type WsClientMessage = z.infer<typeof wsClientMessageSchema>
 
 // サーバ → クライアント。サーバが構築し、クライアントは channel で振り分ける。
 export type WsServerMessage =
+  // 接続直後の識別子通知(設計書 §8)。クライアントは自分の clientId を知り、holderId と比較する。
+  | { channel: 'hello'; clientId: string }
   | { channel: 'stateChanged'; payload: AppState }
   | { channel: 'listPorts'; requestId: string; payload: PortInfo[] }

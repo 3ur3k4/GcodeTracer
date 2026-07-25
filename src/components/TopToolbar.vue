@@ -3,8 +3,10 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useGcodeFileStore } from '@/stores/gcodeFileStore'
 import { useIpc } from '@/composables/useIpc'
+import { useControl } from '@/composables/useControl'
 import { FileCode2, FolderOpen, Home, Lock, LockOpen, Pause, Play, Settings, Square, TriangleAlert, X } from '@lucide/vue'
 import AppTooltip from '@/components/AppTooltip.vue'
+import ControlChip from '@/components/ControlChip.vue'
 
 defineProps<{ gcodeTextPanelOpen: boolean }>()
 defineEmits<{ 'toggle-settings': []; 'toggle-gcode-panel': [] }>()
@@ -21,6 +23,10 @@ onUnmounted(() => {
 const store = useAppStore()
 const gcodeFile = useGcodeFileStore()
 const ipc = useIpc()
+const control = useControl()
+// リモートで制御権を持たない閲覧専用クライアントは機械操作を無効化する(サーバ側でも破棄されるが UI で明示)。
+// Electron は isRemote=false のため常に true。
+const canOperate = computed(() => !control.isRemote.value || control.iAmController.value)
 const fileInput = ref<HTMLInputElement | null>(null)
 
 const runActive = computed(() =>
@@ -126,17 +132,17 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="実行 / 再開">
-      <button class="iconButton runButton" aria-label="実行" :disabled="!runActive" @click="runOrResume">
+      <button class="iconButton runButton" aria-label="実行" :disabled="!runActive || !canOperate" @click="runOrResume">
         <Play :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <AppTooltip text="一時停止" sub="! (Feed Hold)">
-      <button class="iconButton" aria-label="一時停止" :disabled="!pauseActive" @click="pause">
+      <button class="iconButton" aria-label="一時停止" :disabled="!pauseActive || !canOperate" @click="pause">
         <Pause :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <AppTooltip text="停止 (キャンセル)">
-      <button class="iconButton" aria-label="停止" :disabled="!stopActive" @click="stop">
+      <button class="iconButton" aria-label="停止" :disabled="!stopActive || !canOperate" @click="stop">
         <Square :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
@@ -144,7 +150,7 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="ホーミング" sub="$H">
-      <button class="iconButton" :disabled="!store.connection.connected" aria-label="ホーミング ($H)" @click="ipc.home()">
+      <button class="iconButton" :disabled="!store.connection.connected || !canOperate" aria-label="ホーミング ($H)" @click="ipc.home()">
         <Home :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
@@ -152,7 +158,7 @@ function stop(): void {
       <button
         class="iconButton"
         :class="{ warningButton: isLocked }"
-        :disabled="!store.connection.connected"
+        :disabled="!store.connection.connected || !canOperate"
         :aria-label="isLocked ? 'アンロック ($X)' : 'ロック解除済み'"
         @click="isLocked ? ipc.unlock() : undefined"
       >
@@ -164,12 +170,14 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="ソフトリセット" sub="Ctrl-X">
-      <button class="iconButton dangerButton" aria-label="ソフトリセット (Ctrl-X)" @click="ipc.softReset()">
+      <button class="iconButton dangerButton" aria-label="ソフトリセット (Ctrl-X)" :disabled="!canOperate" @click="ipc.softReset()">
         <TriangleAlert :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
 
     <div class="spacer" />
+
+    <ControlChip />
 
     <span v-if="hasResumePoint && !store.job.running" class="resumeLabel">
       {{ gcodeFile.resumeFromLine }}行目から再開

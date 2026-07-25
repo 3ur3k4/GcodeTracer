@@ -113,5 +113,10 @@ export async function dispatchRendererMessage(
     case 'reveal-file':
       handlers.revealFile(message.filePath)
       break
+    case 'acquire-control':
+    case 'release-control':
+      // 制御権の取得/解放は接続スコープの操作。各 Gateway が接続情報付きで先に処理し、
+      // ここには到達しない(到達しても機械操作ではないため no-op)。
+      break
   }
 }

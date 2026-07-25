@@ -51,6 +51,17 @@ export class GrblState {
     this.notify()
   }
 
+  /** 制御権を保持するクライアント(設計書 §8)。null で解放。単一保持者はここ。 */
+  setControlHolder(holderId: string | null): void {
+    if (this.state.control.holderId === holderId) return
+    this.state.control = { holderId }
+    this.notify()
+  }
+
+  getControlHolder(): string | null {
+    return this.state.control.holderId
+  }
+
   appendConsoleLine(direction: ConsoleLine['direction'], text: string, isError = false): void {
     this.state.console.lines.push({ id: this.nextConsoleId++, direction, text, timestamp: Date.now() })
     if (this.state.console.lines.length > MAX_CONSOLE_LINES) this.state.console.lines.shift()
