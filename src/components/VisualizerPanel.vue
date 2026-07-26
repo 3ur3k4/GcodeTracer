@@ -5,6 +5,18 @@ import { useGcodeFileStore } from '@/stores/gcodeFileStore'
 import { BASE_PX_PER_MM, useDisplayCalibration } from '@/composables/useDisplayCalibration'
 import { ChevronLeft, ChevronRight, Frame, Group, SlidersHorizontal, SquareEqual } from '@lucide/vue'
 import AppSelect from '@/components/AppSelect.vue'
+// 描画そのものは src/lib/toolPathRenderer.ts が持つ(ペンダントと共有 / ペンダントUI仕様 §6.1)。
+// このコンポーネントが持つのは操作系(ズーム・パン・プレビュー・用紙ガイド・キャリブレーション)。
+import {
+  computeFitView,
+  drawGrid as drawGridCore,
+  drawHeadMarker,
+  drawMachineMarker,
+  drawToolPath,
+  headPositionAt,
+  toCanvas as toCanvasPoint,
+  toWorld,
+} from '@/lib/toolPathRenderer'
 
 const store = useAppStore()
 const gcodeFile = useGcodeFileStore()
@@ -24,15 +36,9 @@ const previewLineModel = computed({
 })
 
 // プレビューヘッドの座標 (最後に完了したセグメントの終点)
-const previewHeadPos = computed(() => {
-  const segs = gcodeFile.toolPath.segments
-  for (let i = segs.length - 1; i >= 0; i--) {
-    if (segs[i].sourceLine < gcodeFile.previewLine) {
-      return { x: segs[i].x2, y: segs[i].y2 }
-    }
-  }
-  return { x: 0, y: 0 }
-})
+const previewHeadPos = computed(
+  () => headPositionAt(gcodeFile.toolPath.segments, gcodeFile.previewLine) ?? { x: 0, y: 0 },
+)
 
 const progressPercent = computed(() => {
   if (store.job.totalLines === 0) return 0
@@ -78,27 +84,18 @@ function token(name: string): string {
 }
 
 function toCanvas(x: number, y: number): [number, number] {
-  return [x * view.value.scale + view.value.offsetX, -y * view.value.scale + view.value.offsetY]
+  return toCanvasPoint(view.value, x, y)
 }
 
 function fitToView(): void {
   const canvas = canvasRef.value
   if (!canvas) return
-  if (gcodeFile.toolPath.segments.length === 0) {
-    // toolpath なし: GRBL座標系の原点(0,0)を左下に配置する
-    view.value = { scale: effectiveActualScale.value, offsetX: PADDING_PX, offsetY: canvas.clientHeight - PADDING_PX }
-    draw()
-    return
-  }
-  const { bounds } = gcodeFile.toolPath
-  const width = bounds.maxX - bounds.minX || 1
-  const height = bounds.maxY - bounds.minY || 1
-  const scale = Math.min((canvas.clientWidth - PADDING_PX * 2) / width, (canvas.clientHeight - PADDING_PX * 2) / height)
-  view.value = {
-    scale,
-    offsetX: canvas.clientWidth / 2 - ((bounds.minX + bounds.maxX) / 2) * scale,
-    offsetY: canvas.clientHeight / 2 + ((bounds.minY + bounds.maxY) / 2) * scale,
-  }
+  // toolpath が無いときは GRBL座標系の原点(0,0)を左下に配置する(computeFitView 側の既定動作)
+  view.value = computeFitView(
+    { width: canvas.clientWidth, height: canvas.clientHeight },
+    gcodeFile.toolPath,
+    { padding: PADDING_PX, emptyScale: effectiveActualScale.value },
+  )
   draw()
 }
 
@@ -111,99 +108,6 @@ function zoomToActual(): void {
     offsetY: canvas.clientHeight / 2,
   }
   draw()
-}
-
-function niceStep(rawStep: number): number {
-  const exponent = Math.floor(Math.log10(rawStep))
-  const base = rawStep / 10 ** exponent
-  let niceBase: number
-  if (base < 1.5) niceBase = 1
-  else if (base < 3.5) niceBase = 2
-  else if (base < 7.5) niceBase = 5
-  else niceBase = 10
-  return niceBase * 10 ** exponent
-}
-
-const MAJOR_MULTIPLE = 5
-
-function drawGridLine(
-  ctx: CanvasRenderingContext2D,
-  kind: 'origin' | 'major' | 'minor',
-  colors: { axis: string; minor: string },
-  draw: () => void,
-): void {
-  if (kind === 'origin') {
-    ctx.globalAlpha = 1
-    ctx.strokeStyle = colors.axis
-    ctx.lineWidth = 1.25
-  } else if (kind === 'major') {
-    ctx.globalAlpha = 0.5
-    ctx.strokeStyle = colors.axis
-    ctx.lineWidth = 0.75
-  } else {
-    ctx.globalAlpha = 1
-    ctx.strokeStyle = colors.minor
-    ctx.lineWidth = 0.5
-  }
-  draw()
-  ctx.globalAlpha = 1
-}
-
-function drawGrid(): void {
-  const canvas = canvasRef.value
-  const ctx = canvas?.getContext('2d')
-  if (!canvas || !ctx) return
-  const { scale, offsetX, offsetY } = view.value
-  if (scale <= 0) return
-
-  const step = niceStep(MIN_GRID_PX / scale)
-  const colors = { axis: token('--border'), minor: token('--grid-line') }
-  const labelColor = token('--ts')
-
-  const leftWorld = -offsetX / scale
-  const rightWorld = (canvas.clientWidth - offsetX) / scale
-  const bottomWorld = (offsetY - canvas.clientHeight) / scale
-  const topWorld = offsetY / scale
-
-  const firstXIdx = Math.floor(leftWorld / step)
-  const lastXIdx = Math.ceil(rightWorld / step)
-  const firstYIdx = Math.floor(bottomWorld / step)
-  const lastYIdx = Math.ceil(topWorld / step)
-
-  ctx.font = `10px ${token('--font-mono')}`
-  ctx.fillStyle = labelColor
-
-  ctx.textBaseline = 'top'
-  for (let idx = firstXIdx; idx <= lastXIdx; idx++) {
-    const x = idx * step
-    const kind = idx === 0 ? 'origin' : idx % MAJOR_MULTIPLE === 0 ? 'major' : 'minor'
-    const [screenX] = toCanvas(x, 0)
-    drawGridLine(ctx, kind, colors, () => {
-      ctx.beginPath()
-      ctx.moveTo(screenX, 0)
-      ctx.lineTo(screenX, canvas.clientHeight)
-      ctx.stroke()
-    })
-    if (kind !== 'minor') {
-      ctx.fillText(x.toFixed(step < 1 ? 1 : 0), screenX + 3, canvas.clientHeight - 14)
-    }
-  }
-
-  ctx.textBaseline = 'bottom'
-  for (let idx = firstYIdx; idx <= lastYIdx; idx++) {
-    const y = idx * step
-    const kind = idx === 0 ? 'origin' : idx % MAJOR_MULTIPLE === 0 ? 'major' : 'minor'
-    const [, screenY] = toCanvas(0, y)
-    drawGridLine(ctx, kind, colors, () => {
-      ctx.beginPath()
-      ctx.moveTo(0, screenY)
-      ctx.lineTo(canvas.clientWidth, screenY)
-      ctx.stroke()
-    })
-    if (kind !== 'minor') {
-      ctx.fillText(y.toFixed(step < 1 ? 1 : 0), 3, screenY - 2)
-    }
-  }
 }
 
 function drawPaperGuide(ctx: CanvasRenderingContext2D): void {
@@ -230,85 +134,37 @@ function draw(): void {
   const ctx = canvas?.getContext('2d')
   if (!canvas || !ctx) return
 
-  ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight)
-  drawGrid()
+  const size = { width: canvas.clientWidth, height: canvas.clientHeight }
+  ctx.clearRect(0, 0, size.width, size.height)
+
+  drawGridCore(
+    ctx,
+    size,
+    view.value,
+    { axis: token('--border'), minor: token('--grid-line'), label: token('--ts') },
+    { minGridPx: MIN_GRID_PX, labelFont: `10px ${token('--font-mono')}` },
+  )
   drawPaperGuide(ctx)
 
   const drawColor = token('--accent')
-  const rapidColor = token('--rapid-path')
-  const markerColor = token('--danger')
   const isPreview = gcodeFile.previewActive
-  const currentLine = isPreview ? gcodeFile.previewLine : store.job.currentLine
 
-  for (const seg of gcodeFile.toolPath.segments) {
-    const done = seg.sourceLine < currentLine
-    const [x1, y1] = toCanvas(seg.x1, seg.y1)
-    const [x2, y2] = toCanvas(seg.x2, seg.y2)
-    ctx.beginPath()
-    ctx.moveTo(x1, y1)
-    ctx.lineTo(x2, y2)
-    if (seg.rapid) {
-      ctx.globalAlpha = done ? (isPreview ? 0.8 : 0.7) : (isPreview ? 0.08 : 0.25)
-      ctx.strokeStyle = rapidColor
-      ctx.lineWidth = 1
-      ctx.setLineDash([4, 4])
-    } else {
-      ctx.globalAlpha = done ? (isPreview ? 1.0 : 0.9) : (isPreview ? 0.12 : 0.4)
-      ctx.strokeStyle = drawColor
-      ctx.lineWidth = isPreview && done ? 2 : 1.5
-      ctx.setLineDash([])
-    }
-    ctx.stroke()
-  }
-  ctx.setLineDash([])
-  ctx.globalAlpha = 1
+  drawToolPath(
+    ctx,
+    view.value,
+    gcodeFile.toolPath.segments,
+    { cut: drawColor, rapid: token('--rapid-path') },
+    {
+      currentLine: isPreview ? gcodeFile.previewLine : store.job.currentLine,
+      emphasis: isPreview ? 'preview' : 'job',
+    },
+  )
 
-  const [px, py] = toCanvas(store.grbl.wpos.x, store.grbl.wpos.y)
-  const markerRadius = 4
-  const crosshairLength = 9
-  ctx.strokeStyle = markerColor
-  ctx.lineWidth = 1
-  ctx.beginPath()
-  ctx.moveTo(px - crosshairLength, py)
-  ctx.lineTo(px + crosshairLength, py)
-  ctx.moveTo(px, py - crosshairLength)
-  ctx.lineTo(px, py + crosshairLength)
-  ctx.stroke()
-  ctx.beginPath()
-  ctx.arc(px, py, markerRadius, 0, Math.PI * 2)
-  ctx.fillStyle = markerColor
-  ctx.fill()
+  drawMachineMarker(ctx, view.value, store.grbl.wpos, token('--danger'))
 
-  if (gcodeFile.previewActive) {
-    const segs = gcodeFile.toolPath.segments
-    let headX = 0
-    let headY = 0
-    let found = false
-    for (let i = segs.length - 1; i >= 0; i--) {
-      if (segs[i].sourceLine < gcodeFile.previewLine) {
-        headX = segs[i].x2
-        headY = segs[i].y2
-        found = true
-        break
-      }
-    }
-    if (found) {
-      const [hx, hy] = toCanvas(headX, headY)
-      const halfSize = 5
-      ctx.strokeStyle = drawColor
-      ctx.lineWidth = 1.5
-      ctx.beginPath()
-      ctx.moveTo(hx, hy - halfSize)
-      ctx.lineTo(hx + halfSize, hy)
-      ctx.lineTo(hx, hy + halfSize)
-      ctx.lineTo(hx - halfSize, hy)
-      ctx.closePath()
-      ctx.stroke()
-      ctx.globalAlpha = 0.3
-      ctx.fillStyle = drawColor
-      ctx.fill()
-      ctx.globalAlpha = 1
-    }
+  if (isPreview) {
+    const head = headPositionAt(gcodeFile.toolPath.segments, gcodeFile.previewLine)
+    if (head) drawHeadMarker(ctx, view.value, head, drawColor)
   }
 }
 
@@ -336,13 +192,12 @@ function onWheel(event: WheelEvent): void {
   const mouseX = event.clientX - rect.left
   const mouseY = event.clientY - rect.top
   const zoomFactor = event.deltaY < 0 ? 1.06 : 1 / 1.06
-  const worldX = (mouseX - view.value.offsetX) / view.value.scale
-  const worldY = -(mouseY - view.value.offsetY) / view.value.scale
+  const world = toWorld(view.value, mouseX, mouseY)
   const newScale = view.value.scale * zoomFactor
   view.value = {
     scale: newScale,
-    offsetX: mouseX - worldX * newScale,
-    offsetY: mouseY + worldY * newScale,
+    offsetX: mouseX - world.x * newScale,
+    offsetY: mouseY + world.y * newScale,
   }
   draw()
 }
