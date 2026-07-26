@@ -18,7 +18,7 @@ import PendantLineContext from '@/pendant/components/PendantLineContext.vue'
 import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
 import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
-import { WifiOff } from '@lucide/vue'
+import { ListOrdered, Spline, WifiOff } from '@lucide/vue'
 
 type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step'
 
@@ -112,9 +112,29 @@ function runFromMenu(action: () => void): void {
         <p class="noticeText">ファイル未登録 — 据置き端末から読み込んでください</p>
       </div>
       <template v-else>
+        <!--
+          2 択のセグメント。選択状態が常時見えて、押せば即座に結果(下の表示)が変わるため、
+          ラベル常時表示(§14.3)の例外としてアイコンのみとする。中央帯の面積を優先する。
+        -->
         <div class="tabs">
-          <button class="tab" :class="{ active: centerTab === 'path' }" @click="centerTab = 'path'">軌跡</button>
-          <button class="tab" :class="{ active: centerTab === 'lines' }" @click="centerTab = 'lines'">現在行</button>
+          <button
+            class="tab"
+            :class="{ active: centerTab === 'path' }"
+            aria-label="軌跡"
+            :aria-pressed="centerTab === 'path'"
+            @click="centerTab = 'path'"
+          >
+            <Spline :size="18" :stroke-width="1.75" />
+          </button>
+          <button
+            class="tab"
+            :class="{ active: centerTab === 'lines' }"
+            aria-label="現在行"
+            :aria-pressed="centerTab === 'lines'"
+            @click="centerTab = 'lines'"
+          >
+            <ListOrdered :size="18" :stroke-width="1.75" />
+          </button>
         </div>
         <PendantVisualizer v-if="centerTab === 'path'" />
         <PendantLineContext v-else />
@@ -234,20 +254,24 @@ function runFromMenu(action: () => void): void {
 .tabs {
   flex: none;
   display: flex;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-3);
 }
 .tab {
-  flex: 1;
-  min-height: 44px;
+  /* 見た目は小さくするが、高さ 44px はタッチターゲットとして維持する(§2.2) */
+  width: 52px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   border-radius: var(--radius-md);
-  border: 1px solid var(--border);
+  border: 1px solid transparent;
   background-color: transparent;
-  font-size: 14px;
   color: var(--ts);
 }
 .tab.active {
-  border-color: var(--accent);
+  border-color: var(--border);
+  background-color: var(--surface);
   color: var(--accent);
 }
 .statusBanner {

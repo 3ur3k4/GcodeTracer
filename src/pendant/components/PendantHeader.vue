@@ -45,7 +45,7 @@ function fmt(n: number): string {
       >
         制御権を取得
       </button>
-      <span v-else class="controlChip busy">閲覧のみ</span>
+      <span v-else class="controlChip busy">他端末が操作中</span>
     </div>
 
     <!-- 座標はタップで WPos / MPos を切り替える(常時両方は出さない) -->
@@ -115,6 +115,10 @@ function fmt(n: number): string {
 }
 .controlChip {
   flex: none;
+  /* span(閲覧のみの表示)でも縦中央に揃うよう、ボタンと同じ inline-flex にする */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 36px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-md);
