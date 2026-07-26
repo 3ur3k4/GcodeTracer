@@ -118,9 +118,12 @@ node dist-electron/server.js --host 0.0.0.0 --port 8080
 
 ### スマートフォンから使う(ペンダント)
 
-`http://<pi-host>:8080/pendant` を開くと、手元操作に絞ったペンダント UI になります(仕様は
-[`GcodeTracer_pendant_UI_spec.md`](./GcodeTracer_pendant_UI_spec.md))。**画面幅による自動切替はしません** —
-URL で明示的に選びます(タブレットでフル UI、スマホでペンダント、という使い分けができます)。
+スマートフォンで `http://<pi-host>:8080` を開くと、手元操作に絞ったペンダント UI へ自動的に切り替わります
+(仕様は [`GcodeTracer_pendant_UI_spec.md`](./GcodeTracer_pendant_UI_spec.md))。直接 `/pendant` を開いても同じです。
+
+- 切り替わるのは**タッチ操作 かつ 画面の短辺が 600px 以下**の端末のみです。タブレットと PC はフル UI のままです。
+- スマホでフル UI を見たいときは `http://<pi-host>:8080/?desktop=1` を開きます(ペンダントのメニューにも
+  「PC 用 UI を開く」があります)。
 
 - ジョグ・原点設定・ジョブの開始/一時停止/停止・ホーミング・アンロックが行えます。
 - **ファイルの読み込みと接続操作は載せていません。** 据置き端末から行ってください。

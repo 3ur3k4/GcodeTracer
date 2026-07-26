@@ -9,7 +9,34 @@ import './styles/base.css'
 ensureApi()
 
 // ルーティングは pathname の分岐のみ(Vue Router は導入しない / 設計書 §14.2)。
-// 画面幅による自動切替はしない — タブレットでフル UI、スマホでペンダント、を利用者が URL で選ぶ。
-const isPendant = window.location.pathname.startsWith('/pendant')
+const PENDANT_PATH = '/pendant'
 
-createApp(isPendant ? PendantApp : App).use(createPinia()).mount('#app')
+/**
+ * スマホ相当の端末がルート(/)を開いたときは、ペンダントへ寄せる(設計書 §14.2)。
+ *
+ * 判定は「粗いポインタ(タッチ) かつ 画面の短辺が小さい」こと。画面幅だけで判断すると、
+ * デスクトップのウィンドウを縮めただけで切り替わってしまう。短辺で見るのは、横向きのスマホ
+ * (例 844x390)も対象に含めるため。閾値 600px はスマホとタブレットの間にあり、iPad(短辺 768px 以上)は
+ * フル UI のままになる。
+ *
+ * 抑止手段を必ず残す: `?desktop=1` を付けたルートは切り替えない(スマホでフル UI を見たい場合)。
+ * ペンダント側のメニューからもこの URL を開ける。
+ */
+const PENDANT_MAX_SHORT_SIDE_PX = 600
+
+function shouldRedirectToPendant(): boolean {
+  if (window.location.pathname !== '/') return false
+  if (new URLSearchParams(window.location.search).has('desktop')) return false
+  // Electron(単一ローカル利用)は対象外。ブラウザで開いた場合のみ。
+  if (window.api.mode !== 'remote') return false
+  if (!window.matchMedia('(pointer: coarse)').matches) return false
+  return Math.min(window.innerWidth, window.innerHeight) <= PENDANT_MAX_SHORT_SIDE_PX
+}
+
+if (shouldRedirectToPendant()) {
+  // replace: 戻るボタンでルートへ戻ると再びリダイレクトされる(ループに見える)のを避ける
+  window.location.replace(PENDANT_PATH)
+} else {
+  const isPendant = window.location.pathname.startsWith(PENDANT_PATH)
+  createApp(isPendant ? PendantApp : App).use(createPinia()).mount('#app')
+}

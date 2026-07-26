@@ -93,13 +93,17 @@ function runFromMenu(action: () => void): void {
     />
     <PendantAlerts />
 
+    <!--
+      シリアル未接続は帯で知らせるに留め、中央領域は奪わない。表示系(軌跡・現在行・座標)は
+      機械が繋がっていなくても成立するため、ロード済みファイルを隠さない(§3.3)。
+    -->
+    <div v-if="gate.linkConnected.value && !gate.serialConnected.value" class="statusBanner">
+      シリアル未接続 — 据置き端末から接続してください
+    </div>
+
     <section class="center">
-      <!-- 接続・登録がない状態でも「表示するものがない画面」を作らない(§2.3) -->
-      <div v-if="!gate.serialConnected.value" class="notice">
-        <p class="noticeTitle">シリアル未接続</p>
-        <p class="noticeText">据置き端末から接続してください</p>
-      </div>
-      <div v-else-if="!gate.jobLoaded.value" class="notice">
+      <!-- 登録がない状態でも「表示するものがない画面」を作らない(§2.3) -->
+      <div v-if="!gate.jobLoaded.value" class="notice">
         <p class="bigCoords">
           <span v-for="(value, axis) in wposText" :key="axis" class="bigAxis">
             <span class="bigAxisName">{{ axis.toUpperCase() }}</span>{{ value }}
@@ -142,6 +146,8 @@ function runFromMenu(action: () => void): void {
         >
           ソフトリセット (Ctrl-X)
         </button>
+        <!-- スマホでもフル UI を見たい場合の逃げ道(自動リダイレクトを抑止する / §1.1) -->
+        <a class="sheetLink" href="/?desktop=1">PC 用 UI を開く</a>
       </div>
     </PendantSheet>
 
@@ -221,6 +227,14 @@ function runFromMenu(action: () => void): void {
 .tab.active {
   border-color: var(--accent);
   color: var(--accent);
+}
+.statusBanner {
+  flex: none;
+  padding: var(--space-2) var(--space-3);
+  background-color: color-mix(in srgb, var(--warning) 14%, var(--surface));
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--warning);
 }
 .notice {
   flex: 1;
@@ -314,6 +328,15 @@ function runFromMenu(action: () => void): void {
 }
 .sheetButton.wide {
   flex: 1;
+}
+.sheetLink {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--ts);
+  text-decoration: none;
 }
 .sheetInfo {
   display: flex;
