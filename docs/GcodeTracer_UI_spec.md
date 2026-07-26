@@ -1,6 +1,8 @@
 # Gcode Tracer — UI Design Specification
 
 > **位置づけ**: 本書は要件定義書（`redesign_requirements.md`）に基づき、UIの視覚的・構造的な実装方針を定めた設計仕様書である。実装エージェントはこの文書と要件定義書の両方を参照すること。
+>
+> **対象は macOS デスクトップ(Electron)およびブラウザで同一 UI を開いた場合**に限る。モバイルの `/pendant` ルートは前提（タッチターゲット・ホバーの有無・レイアウト）が異なる別 UI であり、[`GcodeTracer_pendant_UI_spec.md`](./GcodeTracer_pendant_UI_spec.md) が担う。本書の寸法・コンポーネント仕様をペンダントへ流用しないこと。
 
 ---
 
