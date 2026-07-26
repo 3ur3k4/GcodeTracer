@@ -99,6 +99,15 @@ function handleHttpRequest(
     return
   }
 
+  // 末尾スラッシュ付きのルート(例: /pendant/)はスラッシュ無しへ正規化する。
+  // ビルド済み index.html はアセットを相対パス(./assets/...)で参照しており(Electron の file://
+  // 読み込みのため base='./')、/pendant/ のままだと /pendant/assets/... へ解決されて 404 になる。
+  if (url.pathname.length > 1 && url.pathname.endsWith('/')) {
+    res.writeHead(301, { Location: url.pathname.replace(/\/+$/, '') + url.search })
+    res.end()
+    return
+  }
+
   serveStatic(url.pathname, res)
 }
 
