@@ -1,15 +1,20 @@
 /**
- * 読み込んだGコードファイルの内容を保持するRenderer専用ストア。
- * Main(grbl/state.ts)が保持するAppStateとは無関係(ジョブ送信前のローカルなドラフトに過ぎない)。
- * JobPanel.vue(送信)とVisualizerPanel.vue(可視化)の両方から参照される。
+ * Gコードファイルの内容を保持するRenderer専用の表示用コピー。
+ *
+ * 実行対象(ロード済みジョブ)の単一保持者は Main / サーバ側(electron/job/loadedJob.ts)であり、
+ * ここが持つのはその「表示のためのコピー」に過ぎない(設計書 §14.7)。本文(lines)は状態pushに
+ * 乗らないため、サーバのロード済みジョブが変わったら request/response(getJobLines)で取り直す。
+ * これにより、ファイルを読み込んでいないクライアント(別ブラウザ・ペンダント)でも軌跡を描ける。
  *
  * toolPath/segmentLines をここで保持することで、VisualizerPanel と GcodeTextPanel が
  * 同一の計算結果を共有し、gcodeToPath の二重呼び出しを防ぐ。
  */
 import { defineStore } from 'pinia'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { gcodeToPath } from '@/lib/gcodeToPath'
 import type { ToolPath } from '@/lib/gcodeToPath'
+import { useAppStore } from '@/stores/appStore'
+import { useIpc } from '@/composables/useIpc'
 
 export const useGcodeFileStore = defineStore('gcodeFile', () => {
   const fileName = ref('')
@@ -75,6 +80,53 @@ export const useGcodeFileStore = defineStore('gcodeFile', () => {
     const next = sl.find((l) => l >= previewLine.value)
     previewLine.value = next !== undefined ? next + 1 : lines.value.length
   }
+
+  // --- サーバのロード済みジョブとの同期(設計書 §14.7)-------------------------------------
+  // 自分が読み込んだファイルは load() が先にローカルへ反映する(即時性のため)。ここが働くのは
+  // 「別クライアントが読み込んだ/破棄した」「後から接続した(既にロード済みだった)」場合。
+  //
+  // サーバが load-file を拒否した場合(他クライアントが直前にジョブを開始した等)はサーバ側の
+  // ロード済みジョブが変わらないため、ローカルの表示だけが一時的に食い違いうる。実行(start)は
+  // 常にサーバの登録済み lines を使うため、誤ったファイルが機械へ送られることはない。
+  const app = useAppStore()
+  const ipc = useIpc()
+  let syncing = false
+  let syncPending = false
+
+  async function syncFromServer(): Promise<void> {
+    if (syncing) {
+      syncPending = true
+      return
+    }
+    syncing = true
+    try {
+      const job = await ipc.getJobLines()
+      fileName.value = job.fileName ?? ''
+      // 他クライアントが読み込んだファイルのローカル絶対パスは存在しない(Finderで開くは無効になる)。
+      filePath.value = ''
+      lines.value = job.lines
+      resumeFromLine.value = 0
+      previewActive.value = false
+      previewLine.value = 0
+    } catch {
+      // 取得に失敗しても状態pushは続くため、次にロード済みジョブが変化した時点で再試行される。
+    } finally {
+      syncing = false
+      if (syncPending) {
+        syncPending = false
+        void syncFromServer()
+      }
+    }
+  }
+
+  watch(
+    () => [app.job.fileName ?? '', app.job.loadedLines] as const,
+    ([serverFileName, serverLineCount]) => {
+      if (serverFileName === fileName.value && serverLineCount === lines.value.length) return
+      void syncFromServer()
+    },
+    { immediate: true },
+  )
 
   function stepPrev(): void {
     const sl = segmentLines.value

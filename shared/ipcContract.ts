@@ -24,7 +24,13 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('home') }),
   z.object({ type: z.literal('unlock') }),
   z.object({ type: z.literal('soft-reset') }),
-  z.object({ type: z.literal('run-file'), lines: z.array(z.string()), startLine: z.number().int().min(0).default(0) }),
+  // ジョブは「登録(load-file)」と「開始(start)」に分かれる(設計書 §14.7)。
+  // lines の単一保持者はサーバ(electron/job/loadedJob.ts)であり、AppState には載せない
+  // (状態 push は最大10Hzの全クライアント broadcast のため、巨大配列を含めてはならない)。
+  z.object({ type: z.literal('load-file'), fileName: z.string().min(1), lines: z.array(z.string()) }),
+  z.object({ type: z.literal('clear-file') }),
+  // 開始 / 指定行からの再開。lines は送らない(登録済みのものを使う)。
+  z.object({ type: z.literal('start'), startLine: z.number().int().min(0).default(0) }),
   z.object({ type: z.literal('pause') }),
   z.object({ type: z.literal('resume') }),
   z.object({ type: z.literal('cancel') }),
@@ -54,6 +60,15 @@ export type PortInfo = z.infer<typeof portInfoSchema>
 
 export const listPortsResponseSchema = z.array(portInfoSchema)
 
+// ロード済みジョブの本文(Gコード行)。list-ports と同じく状態pushには乗せず、
+// 要求時に1回だけ返す request/response とする(設計書 §14.7)。
+// ペンダント等、ファイルを読み込んでいないクライアントが軌跡を描くために取得する。
+export const jobLinesResponseSchema = z.object({
+  fileName: z.string().nullable(),
+  lines: z.array(z.string()),
+})
+export type JobLines = z.infer<typeof jobLinesResponseSchema>
+
 // ---------------------------------------------------------------------------
 // Main -> Renderer: 状態の単一push
 // ---------------------------------------------------------------------------
@@ -77,6 +92,9 @@ export const consoleLineSchema = z.object({
   direction: z.enum(['tx', 'rx', 'info']),
   text: z.string(),
   timestamp: z.number(),
+  // その行がエラー/アラームか。判定は state.ts(parser のイベント種別)が行い、表示側は再判定しない。
+  // クライアントで `error:` 等の文字列マッチをやり直すと、GRBL の解釈がレンダラへ漏れる。
+  isError: z.boolean(),
 })
 export type ConsoleLine = z.infer<typeof consoleLineSchema>
 
@@ -97,6 +115,10 @@ export const appStateSchema = z.object({
     currentLine: z.number().int(),
     sentLine: z.number().int(),
     totalLines: z.number().int(),
+    // ロード済みジョブ(設計書 §14.7)。本文(lines)は載せず、識別に足る情報だけを push する。
+    // どのファイルが実行対象かを全クライアントが共有するための唯一の情報源。
+    fileName: z.string().nullable(),
+    loadedLines: z.number().int(),
   }),
   osc: z.object({
     ip: z.string(),
@@ -125,7 +147,7 @@ export const initialAppState: AppState = {
     mpos: { x: 0, y: 0, z: 0 },
     wpos: { x: 0, y: 0, z: 0 },
   },
-  job: { running: false, paused: false, currentLine: 0, sentLine: 0, totalLines: 0 },
+  job: { running: false, paused: false, currentLine: 0, sentLine: 0, totalLines: 0, fileName: null, loadedLines: 0 },
   osc: { ip: '127.0.0.1', port: 9000, enabled: false },
   console: { lines: [], hasError: false },
   control: { holderId: null },
@@ -143,6 +165,7 @@ export const IPC_CHANNELS = {
   dispatch: 'gcode-tracer:dispatch',
   stateChanged: 'gcode-tracer:state-changed',
   listPorts: 'gcode-tracer:list-ports',
+  jobLines: 'gcode-tracer:job-lines',
   fullscreenChanged: 'gcode-tracer:fullscreen-changed',
 } as const
 
@@ -161,6 +184,8 @@ export const wsClientMessageSchema = z.discriminatedUnion('channel', [
   z.object({ channel: z.literal('dispatch'), payload: rendererToMainMessageSchema }),
   // シリアルポート一覧の request/response(invoke 相当)。requestId で応答を相関させる。
   z.object({ channel: z.literal('listPorts'), requestId: z.string().min(1) }),
+  // ロード済みジョブの本文取得(同上)。状態pushに載せない大きなデータはこの経路で運ぶ。
+  z.object({ channel: z.literal('jobLines'), requestId: z.string().min(1) }),
 ])
 export type WsClientMessage = z.infer<typeof wsClientMessageSchema>
 
@@ -170,3 +195,4 @@ export type WsServerMessage =
   | { channel: 'hello'; clientId: string }
   | { channel: 'stateChanged'; payload: AppState }
   | { channel: 'listPorts'; requestId: string; payload: PortInfo[] }
+  | { channel: 'jobLines'; requestId: string; payload: JobLines }

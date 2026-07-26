@@ -2,7 +2,7 @@
  * window.api(preloadが公開する唯一の境界)の薄いラッパー。
  * コンポーネントはここを経由してのみMainへ操作をdispatchする(シリアル生データへの直接アクセスは行わない)。
  */
-import type { AppState, PortInfo, RendererToMainMessage } from '@shared/ipcContract'
+import type { AppState, JobLines, PortInfo, RendererToMainMessage } from '@shared/ipcContract'
 
 function dispatch(message: RendererToMainMessage): void {
   window.api.dispatch(message)
@@ -15,6 +15,10 @@ export function useIpc() {
     },
     listPorts(): Promise<PortInfo[]> {
       return window.api.listPorts()
+    },
+    // ロード済みジョブの本文(設計書 §14.7)。状態pushには乗らないため要求して取得する。
+    getJobLines(): Promise<JobLines> {
+      return window.api.getJobLines()
     },
     connect(path: string, baudRate: number): void {
       dispatch({ type: 'connect', path, baudRate })
@@ -43,8 +47,16 @@ export function useIpc() {
     softReset(): void {
       dispatch({ type: 'soft-reset' })
     },
-    runFile(lines: string[], startLine = 0): void {
-      dispatch({ type: 'run-file', lines: Array.from(lines), startLine })
+    // ジョブの登録。lines を持つのはサーバ側(設計書 §14.7)であり、開始は start() で別に行う。
+    loadFile(fileName: string, lines: string[]): void {
+      dispatch({ type: 'load-file', fileName, lines: Array.from(lines) })
+    },
+    clearFile(): void {
+      dispatch({ type: 'clear-file' })
+    },
+    // 登録済みジョブの開始 / 指定行からの再開。lines は送らない。
+    start(startLine = 0): void {
+      dispatch({ type: 'start', startLine })
     },
     pause(): void {
       dispatch({ type: 'pause' })

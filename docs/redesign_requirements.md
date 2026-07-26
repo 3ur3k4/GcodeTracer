@@ -79,7 +79,7 @@ graph TB
     Gateway -->|"状態push"| Store
 
     Gateway -->|"操作系コマンド"| Scheduler
-    Gateway -->|"run-file"| JobRunner
+    Gateway -->|"load-file / start"| JobRunner
 
     JobRunner -->|"コマンド送信要求"| Scheduler
     Scheduler -->|"write"| Transport
@@ -159,7 +159,9 @@ type RendererToMainMessage =
   | { type: 'home' }
   | { type: 'unlock' }
   | { type: 'soft-reset' }
-  | { type: 'run-file'; lines: string[]; startLine: number }  // startLine: 再開開始行（0=先頭）
+  | { type: 'load-file'; fileName: string; lines: string[] }  // 実行対象の登録（本文の保持はサーバ側）
+  | { type: 'clear-file' }                                   // 登録の破棄
+  | { type: 'start'; startLine: number }                     // 開始/再開（0=先頭）。linesは送らない
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'cancel' }
@@ -181,10 +183,14 @@ interface AppState {
     mpos: { x: number; y: number; z: number }
     wpos: { x: number; y: number; z: number }
   }
-  job: { running: boolean; paused: boolean; currentLine: number; sentLine: number; totalLines: number }
+  job: {
+    running: boolean; paused: boolean; currentLine: number; sentLine: number; totalLines: number
+    fileName: string | null   // ロード済みジョブ（load-file で登録されたもの）。本文(lines)は載せない
+    loadedLines: number       // 同・行数。実行可否の判定はこれで行う
+  }
   osc: { ip: string; port: number; enabled: boolean }
   console: {
-    lines: ConsoleLine[]  // 最大500行（超過分は先頭から削除）
+    lines: ConsoleLine[]  // 最大500行（超過分は先頭から削除）。各行は isError を持つ
     hasError: boolean     // error:/ALARM: 行が存在するとtrue。アンロック($X)後にfalseへリセット
   }
   control: {              // リモート運用: 制御権の保持者（設計は raspi_remote_design.md §8）
@@ -199,7 +205,8 @@ interface AppState {
 
 **`console.hasError` の管理ルール（`grbl/state.ts`）**
 
-- `error:N` / `ALARM:N` の受信行を `appendConsoleLine` に追加する際 `isError = true` フラグを立てる → `hasError = true`
+- `error:N` / `ALARM:N` の受信行を `appendConsoleLine` に追加する際 `isError = true` フラグを立てる → 行の `isError` と全体の `hasError` の両方に反映する
+- エラー判定を行うのは `grbl/state.ts` のみ。表示側（`ConsoleDrawer` 等）は `line.isError` を読むだけで、GRBL の応答文字列を解釈し直さない
 - ステータス報告（`status`イベント）で `machineState` が `Alarm` → 非`Alarm` へ遷移したとき → `hasError = false`（`$X` アンロック成功を検出）
 - 情報メッセージ（`info` direction）や welcome メッセージはエラー扱いしない
 
@@ -212,8 +219,8 @@ interface AppState {
 **Gコードファイル実行**
 
 1. Renderer: ファイル選択・読み込み。可視化用にツールパスを生成(表示のみ、送信ロジックとは独立)
-2. Renderer → Gateway: `run-file` をdispatch(Gコード行配列)
-3. Gateway → `job/jobRunner.ts`: ジョブ開始
+2. Renderer → Gateway: `load-file` をdispatch(Gコード行配列)。以後、本文の保持者は `job/loadedJob.ts` になる
+3. Renderer → Gateway: `start` をdispatch(開始行のみ。行配列は送らない)→ `job/jobRunner.ts`: 登録済みジョブを開始
 4. `job/jobRunner.ts` → `grbl/scheduler.ts`: 全行を `enqueue`（各行に `onComplete` / `onSend` コールバックを登録）
 5. `grbl/scheduler.ts`: バッファ残量を確認しTransportへwrite。write直後に `onSend` を呼び出す
 6. `job/jobRunner.ts`: `onSend` が呼ばれるたびに `sentLine`（実際に送信した行数）を更新 → Rendererへpush
@@ -243,7 +250,7 @@ interface AppState {
 - 座標ゼロ設定(G10 L20)、ワークゼロへの移動
 - Gコードファイル読み込み・Character-Counting方式での送信・一時停止/再開/キャンセル・進捗表示
 - ジョブ途中停止からの指定行再開（`startLine` パラメータで再開位置を指定）
-- ジョブ実行中(一時停止中を含む)は新ファイルの登録を拒否し、停止後に再登録できる。UI は「停止して読み込む」という明示的な確認を挟む（設計変更: [`raspi_remote_design.md`](./raspi_remote_design.md) §14.7。**現行実装は「新ファイル読み込み時に実行中ジョブを自動キャンセルしてリセット」であり、`load-file` / `start` 分割の実装時に置き換える**）
+- ジョブ実行中(一時停止中を含む)は新ファイルの登録を拒否し、停止後に再登録できる。UI は「停止して読み込む」という明示的な確認を挟む（[`raspi_remote_design.md`](./raspi_remote_design.md) §14.7）
 - Gコード可視化(ツールパス描画、ズーム/パン、現在位置表示)
 - Gコード軌跡プレビュー（スライダー操作・一コマンド前後移動でツールパスを疑似再生）
 - Gコードテキストパネル（右サイドパネル・シンタックスハイライト・行クリックでプレビュー連動・ジョブ実行中の現在行ハイライト・テキスト検索 `⌘F`・行番号ジャンプ・行範囲フィルター）

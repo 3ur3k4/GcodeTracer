@@ -23,19 +23,16 @@ const history: string[] = []
 let historyIdx = -1
 let savedInput = ''
 
-function isError(line: ConsoleLine): boolean {
-  return line.direction === 'rx' && (line.text.startsWith('error:') || line.text.startsWith('ALARM:'))
-}
-
 const hasError = computed(() => store.console.hasError)
 
 function isOkOnly(line: ConsoleLine): boolean {
   return line.direction === 'rx' && line.text.trim() === 'ok'
 }
 
+// エラー判定(line.isError)は state.ts が行う。ここで GRBL の応答文字列を解釈し直さない。
 function prefix(line: ConsoleLine): string {
   if (line.direction === 'tx') return '> '
-  if (isError(line)) return '! '
+  if (line.isError) return '! '
   if (line.direction === 'rx') return '< '
   return ''
 }
@@ -121,7 +118,7 @@ watch(logEl, (el, _old, onCleanup) => {
           v-for="line in filteredLines"
           :key="line.id"
           class="logLine"
-          :class="{ tx: line.direction === 'tx', rx: line.direction === 'rx' && !isError(line), error: isError(line), info: line.direction === 'info' }"
+          :class="{ tx: line.direction === 'tx', rx: line.direction === 'rx' && !line.isError, error: line.isError, info: line.direction === 'info' }"
         >
           {{ prefix(line) }}{{ line.text }}
         </div>

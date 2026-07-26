@@ -3,7 +3,7 @@
  */
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { IPC_CHANNELS, LOCAL_CONTROL_ID } from '../shared/ipcContract'
-import type { AppState, PortInfo, RendererToMainMessage } from '../shared/ipcContract'
+import type { AppState, JobLines, PortInfo, RendererToMainMessage } from '../shared/ipcContract'
 
 /** クライアント境界の実装種別。リモート運用(ブラウザ)判定の一次情報(設計書 §4)。 */
 export type ClientMode = 'electron' | 'remote'
@@ -26,6 +26,10 @@ const api = {
   },
   listPorts(): Promise<PortInfo[]> {
     return ipcRenderer.invoke(IPC_CHANNELS.listPorts)
+  },
+  // ロード済みジョブの本文(設計書 §14.7)。状態pushには乗らないため要求して取得する。
+  getJobLines(): Promise<JobLines> {
+    return ipcRenderer.invoke(IPC_CHANNELS.jobLines)
   },
   onFullscreen(callback: (isFullscreen: boolean) => void): () => void {
     const listener = (_event: Electron.IpcRendererEvent, value: boolean) => callback(value)

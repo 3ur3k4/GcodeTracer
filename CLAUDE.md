@@ -39,6 +39,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 - `electron/grbl/scheduler.ts` — Character-Counting send queue (GRBL's 127-byte RX buffer) plus immediate-bypass realtime commands (`?`, `~`, `!`, 0x18/Ctrl-X), and ACK-based status polling (never fixed-interval fire-and-forget).
 - `electron/grbl/errors.ts` — `error:N`/`ALARM:N` → human-readable text, display-only.
 - `electron/job/jobRunner.ts` — G-code file line-feeding, pause/resume/cancel, progress tracking. `currentLine` counts lines that received `ok`/`error` (completed), not lines sent. `pause()` doesn't stop an in-flight (awaiting-ok) line; it stops new sends and pulls unsent queued lines back via `scheduler.clearQueue()`.
+- `electron/job/loadedJob.ts` — the single owner of the G-code body to run. Jobs are registered (`load-file`) and started (`start`) as separate actions; `start` carries no lines. Outlives the serial connection and job completion, so a client that never loaded the file (a pendant, a second browser) can start/resume it. The lines are never put in `AppState` — only `job.fileName`/`job.loadedLines` are pushed, and the body is fetched on demand via `getJobLines()`. `app.ts` rejects `load-file`/`clear-file` while a job is running (a swap would move the resume point).
 - `electron/ipc/gateway.ts` — see IPC boundary above.
 - `electron/osc/oscBridge.ts` — subscribes to `state.ts` changes, sends WPos over OSC. Dedupes against the last-sent value; fires independently of renderer draw rate, never on a render-synced timer.
 - `electron/app.ts` — composition root. Wires all the above together via dependency injection (`createApp({ win, createTransport })`); this indirection exists specifically so tests/main.ts can inject `MockTransport` instead of the real one. `electron/main.ts` only creates the `BrowserWindow` and calls `createApp`.
@@ -48,7 +49,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 `shared/ipcContract.ts` has zero Node/Electron dependency and is imported by all three processes (main/preload/renderer). It defines:
 - `rendererToMainMessageSchema` (zod discriminated union) — every user action dispatched from the renderer.
 - `appStateSchema` / `AppState` — the single pushed state shape (`connection`, `grbl`, `job`, `osc`, `console`).
-- `IPC_CHANNELS` — the 2-3 channel names (`dispatch`, `stateChanged`, `listPorts`) used by `preload.ts`/`gateway.ts`. `list-ports` is an `invoke`-style request/response outside the push channel since it isn't part of machine state.
+- `IPC_CHANNELS` — the channel names (`dispatch`, `stateChanged`, `listPorts`, `jobLines`) used by `preload.ts`/`gateway.ts`. `listPorts` and `jobLines` are `invoke`-style request/response outside the push channel: the former isn't machine state, the latter is too large to broadcast at push rate.
 
 When adding a new renderer→main action, add a variant to `rendererToMainMessageSchema`, a handler in `GatewayHandlers` (`electron/ipc/gateway.ts`), a wiring entry in `electron/app.ts`, and a wrapper method in `src/composables/useIpc.ts` — components should never call `window.api` directly.
 

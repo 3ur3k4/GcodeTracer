@@ -16,7 +16,8 @@
 - `wsGateway.ts`: リモート運用モードの Renderer⇄Main 境界(`Gateway` の WebSocket 実装)。
   - `gateway.ts` の兄弟。検証・ルーティング(`dispatcher.ts`)と push(`statePush.ts`)を共有し、トランスポートのみ WebSocket に置き換える。
   - 受信は `wsClientMessageSchema`(内部で `rendererToMainMessageSchema` を再利用)で検証。状態は全接続クライアントへ broadcast。
-  - `list-ports` は `requestId` 付き request/response(Electron の invoke 相当)。制御権に関わらず応答する(読み取り専用)。
+  - `list-ports` / `jobLines` は `requestId` 付き request/response(Electron の invoke 相当)。制御権に関わらず応答する(読み取り専用)。
+    `jobLines` はロード済みジョブの本文(設計書 §14.7)。状態pushに載せない大きなデータはこの経路で運ぶ。
   - 制御権ポリシー(設計書 §8): 接続ごとに `clientId` を割当て `hello` で通知。制御権を持つ 1 クライアントのみ機械操作でき、
     他は閲覧専用(dispatch を破棄)。`acquire-control`/`release-control` は接続スコープのため Gateway が処理し、
     保持者は `state.ts` が単一管理(`setControlHolder`)。取得は先着優先、解放/切断で null に戻す(切断時ジョブは継続)。

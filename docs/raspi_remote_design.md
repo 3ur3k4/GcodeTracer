@@ -90,7 +90,7 @@ graph LR
 
 | 箇所 | Electron 版 | リモート版での扱い |
 |---|---|---|
-| ファイル読み込み | `preload.getPathForFile` でローカル絶対パスを取得 | ブラウザはパスを渡せない。`run-file` は既に `lines: string[]` を送る設計なので、**ブラウザでファイル内容を読み `lines` を送る方式**に寄せれば契約は不変 |
+| ファイル読み込み | `preload.getPathForFile` でローカル絶対パスを取得 | ブラウザはパスを渡せない。`load-file` は `lines: string[]` を送る設計なので、**ブラウザでファイル内容を読み `lines` を送る方式**で契約は共通(§14.7) |
 | `revealFile`(Finder で開く) | `shell.showItemInFolder` | リモートでは無意味 → **リモート時は UI で無効化/非表示**。ハンドラは no-op 実装を注入 |
 | `onFullscreen` / タイトルバー | Electron ウィンドウ機能(`titleBarStyle: hiddenInset` 等) | ブラウザでは不要。cosmetic のため分岐して無視 |
 | `listPorts` | Electron Main で `serialport` 列挙 | **Pi 側**で列挙する。ポート名は `/dev/ttyUSB*` / `/dev/ttyACM*` |
@@ -153,7 +153,7 @@ CLAUDE.md の「IPC 境界は単一窓口」原則は、`gateway.ts` を**トラ
 | 項目 | 決定 | 参照 |
 |---|---|---|
 | `createApp` の抽象化 | 案A(Gateway 生成を注入) | §4.1 |
-| ファイル入力 | ブラウザで内容を読み `run-file` の `lines` として送信 / `revealFile` は no-op | §6 |
+| ファイル入力 | ブラウザで内容を読み `load-file` の `lines` として送信 / `revealFile` は no-op | §6 |
 | 認証 | 当面なし(LAN/tailnet を信頼境界とする。後付け余地は残す) | §8 |
 | 同時接続 | 制御権を明示的に取得・解放。非保持クライアントは閲覧専用 | §8 |
 | 接続喪失時 | 何もしない(ジョブ継続、自動 Feed Hold しない) | §8 |
@@ -202,7 +202,7 @@ Mac 版は GUI で設定するが、ヘッドレスの Pi にはそれがない�
 
 代わりに、**機械操作はブラウザと同じ WebSocket 経由の "別クライアント" から行えるようにする**(CNC.js の socket.io API + `cncjs-controller` ライブラリと同型。ブラウザもペンダントも CLI ツールも、すべて対等な WS クライアントであり、サーバが唯一の所有者)。具体的には:
 
-- **操作(Main へ送る)**: クライアントは `rendererToMainMessageSchema` に準拠した `dispatch` メッセージ(`jog` / `run-file` / `pause` / `home` 等)を WebSocket で送る。ブラウザの `window.api.dispatch` と全く同じ経路。
+- **操作(Main へ送る)**: クライアントは `rendererToMainMessageSchema` に準拠した `dispatch` メッセージ(`jog` / `load-file` / `start` / `pause` / `home` 等)を WebSocket で送る。ブラウザの `window.api.dispatch` と全く同じ経路。
 - **状態取得(Main から受ける)**: クライアントは `stateChanged` チャネルで push される `AppState` スナップショット(`connection` / `grbl` / `job` / `osc` / `console`)を購読する。これにより **WPos/MPos などの機械位置・GRBL ステータス・ジョブ進捗を取得できる**。ブラウザの `onState` と同じもの。
 - ブラウザ以外のクライアント(物理ペンダント、GPIO ボタン、外部スクリプト等)は、この操作＋購読の両方を使って実装する。専用ライブラリ化(`window.api` の WS 実装を共有パッケージに切り出す)は将来の選択肢。
 
@@ -331,10 +331,27 @@ CLI(および `systemctl`/`journalctl` 等の OS 標準ツール)が担うのは
 - **既存の「新ファイル読み込み時に実行中ジョブを自動キャンセルしてリセット」(要件定義 §7)は、この分割をもって置き換える。** 自動キャンセルはリモートでは他クライアントの実行中ジョブを無断で消すことになるため採らない。据置き端末の利便性は、UI 側で「停止して読み込む」という明示的な確認を挟むことで担保する(自動ではなく 1 操作増やす)。
 - **完了・停止後もロード済み lines は保持し続ける。** 同一ファイルを再実行・指定行から再開する際に再送が不要になる。破棄は次の `load-file` による置換、明示的な破棄操作、サーバ再起動のいずれか。保持するメモリ量(90k 行で数 MB 程度)は Pi 5 では問題にならない。
 
-**未確定の論点**(実装時に決める):
+**実装(完了)**:
 
-- **再開ポイントの所在**: 現在はレンダラ(`TopToolbar` の `resumeFromLine`)が保持している。サーバ側(`AppState.job`)へ移すと切断・リロードに耐えるが、本分割とは独立に決められる。
-- **Electron 版への影響**: 両モードで同一経路を通るため、既存の読み込み→実行フローの回帰確認が必要。
+| 追加・変更 | 場所 |
+|---|---|
+| `load-file`(fileName, lines)/ `clear-file` / `start`(startLine)。`run-file` は廃止 | `shared/ipcContract.ts` |
+| ロード済みジョブの単一保持者。接続のライフサイクルから独立 | `electron/job/loadedJob.ts` |
+| 実行中の `load-file` / `clear-file` 拒否、`start` の実行、コンソールへの拒否通知 | `electron/app.ts` |
+| `AppState.job` に `fileName` / `loadedLines`(本文は載せない) | `shared/ipcContract.ts` |
+| 本文取得の request/response(`jobLines`)。読み取り専用のため制御権を要さない | `ipc/gateway.ts` / `ipc/wsGateway.ts` / `preload.ts` / `src/remote/wsClient.ts` |
+| サーバのロード済みジョブが変わったら本文を取り直す(表示用コピーの同期) | `src/stores/gcodeFileStore.ts` |
+| 実行可否の判定を `job.loadedLines` に変更、読み込み時の自動キャンセルを明示的な確認へ | `src/components/TopToolbar.vue` |
+
+副次的に、切断時に `running` を落とすようにした(接続が失われた時点でジョブは継続不能であり、`running` が残ると以後の
+`load-file` が永久に拒否されるため)。同時に、切断後に遅れて届いたシリアルデータで解放済みパーサを触る不具合も塞いだ。
+
+**未確定の論点**(据え置き):
+
+- **再開ポイントの所在**: レンダラ(`TopToolbar` の `resumeFromLine`)が保持したまま。サーバ側(`AppState.job`)へ移すと
+  切断・リロードに耐えるが、本分割とは独立に決められるため今回は動かしていない。ペンダントからの開始は `start(0)` で成立する。
+- **Electron 版の回帰確認**: 両モードが同一経路を通るため、実機(macOS + GRBL)での読み込み→実行フローの確認が必要。
+  リモート側は Pi 上のブラウザ 2 クライアントで、登録・別クライアントからの本文取得・破棄の伝播まで確認済み。
 
 ### 14.8 ペンダントのレイアウト
 

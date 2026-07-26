@@ -6,6 +6,7 @@ import { GrblState } from './grbl/state'
 import { GrblParser } from './grbl/parser'
 import { GrblScheduler } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
+import { LoadedJob } from './job/loadedJob'
 import { OscBridge } from './osc/oscBridge'
 import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
@@ -29,6 +30,8 @@ export function createApp(deps: AppDeps): App {
   const state = new GrblState()
   const oscBridge = new OscBridge(state)
   oscBridge.start()
+  // ロード済みジョブは接続のライフサイクルから独立している(切断・再接続で失われない / 設計書 §14.7)。
+  const loadedJob = new LoadedJob()
 
   let transport: Transport | null = null
   let parser: GrblParser | null = null
@@ -37,10 +40,24 @@ export function createApp(deps: AppDeps): App {
 
   function teardownConnection(): void {
     scheduler?.stopPolling()
+    // 接続が失われた時点でジョブは継続不能。running を残すと以後 load-file が永久に拒否されるため、
+    // ここで確実に停止状態へ落とす(ロード済みの lines 自体は保持したまま)。
+    if (jobRunner?.isRunning()) jobRunner.cancel()
     transport = null
     parser = null
     scheduler = null
     jobRunner = null
+  }
+
+  /** ロード済みジョブの識別情報(本文は載せない)を全クライアントへ共有する。 */
+  function publishLoadedJob(): void {
+    state.setJobProgress({
+      fileName: loadedJob.getFileName(),
+      loadedLines: loadedJob.getLineCount(),
+      currentLine: 0,
+      sentLine: 0,
+      totalLines: 0,
+    })
   }
 
   const handlers: GatewayHandlers = {
@@ -58,18 +75,21 @@ export function createApp(deps: AppDeps): App {
         return
       }
 
+      const connParser = new GrblParser()
+      const connScheduler = new GrblScheduler(t)
       transport = t
-      parser = new GrblParser()
-      scheduler = new GrblScheduler(t)
-      jobRunner = new JobRunner(scheduler, state)
+      parser = connParser
+      scheduler = connScheduler
+      jobRunner = new JobRunner(connScheduler, state)
 
       t.onData((chunk) => {
-        const events = parser!.feed(chunk)
-        for (const event of events) {
+        // 切断後に遅れて届いたデータは捨てる(この接続のパーサが現役でなければ何もしない)。
+        if (parser !== connParser) return
+        for (const event of connParser.feed(chunk)) {
           state.applyGrblEvent(event)
-          if (event.type === 'status') scheduler!.notifyStatusReceived()
-          else if (event.type === 'ok') scheduler!.onAck({ ok: true })
-          else if (event.type === 'error') scheduler!.onAck({ ok: false, code: event.code })
+          if (event.type === 'status') connScheduler.notifyStatusReceived()
+          else if (event.type === 'ok') connScheduler.onAck({ ok: true })
+          else if (event.type === 'error') connScheduler.onAck({ ok: false, code: event.code })
         }
       })
       t.onClose(() => {
@@ -140,8 +160,35 @@ export function createApp(deps: AppDeps): App {
       scheduler.softReset()
     },
 
-    runFile(lines, startLine) {
-      jobRunner?.start(lines, startLine)
+    loadFile(fileName, lines) {
+      // 実行中(一時停止中を含む)の差し替えは再開先を変えてしまうため拒否する(設計書 §14.7)。
+      // 黙って無視せず、拒否したことを全クライアントへ通知する。
+      if (state.getState().job.running) {
+        state.appendConsoleLine('info', 'ジョブ実行中はファイルを読み込めません(停止してから読み込んでください)')
+        return
+      }
+      loadedJob.load(fileName, lines)
+      publishLoadedJob()
+    },
+
+    clearFile() {
+      if (state.getState().job.running) {
+        state.appendConsoleLine('info', 'ジョブ実行中はファイルを破棄できません(停止してから操作してください)')
+        return
+      }
+      loadedJob.clear()
+      publishLoadedJob()
+    },
+
+    start(startLine) {
+      if (!scheduler || !jobRunner) return
+      if (state.getState().job.running) return
+      if (loadedJob.isEmpty()) {
+        state.appendConsoleLine('info', '実行するファイルが読み込まれていません')
+        return
+      }
+      // 完了・停止後もロード済み lines は保持するため、同一ファイルの再実行では再送が要らない。
+      jobRunner.start(loadedJob.getLines(), Math.min(startLine, loadedJob.getLineCount()))
     },
 
     pause() {
@@ -171,6 +218,10 @@ export function createApp(deps: AppDeps): App {
 
     revealFile(filePath) {
       deps.revealFile(filePath)
+    },
+
+    getJobLines() {
+      return loadedJob.snapshot()
     },
   }
 

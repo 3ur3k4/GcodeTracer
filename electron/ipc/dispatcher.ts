@@ -5,6 +5,7 @@
  */
 import {
   rendererToMainMessageSchema,
+  type JobLines,
   type PortInfo,
   type RendererToMainMessage,
 } from '../../shared/ipcContract'
@@ -32,7 +33,10 @@ export interface GatewayHandlers {
   home(): void
   unlock(): void
   softReset(): void
-  runFile(lines: string[], startLine: number): void
+  // ジョブの登録・破棄・開始(設計書 §14.7)。lines を持つのはサーバ側の LoadedJob だけ。
+  loadFile(fileName: string, lines: string[]): void
+  clearFile(): void
+  start(startLine: number): void
   pause(): void
   resume(): void
   cancel(): void
@@ -40,6 +44,8 @@ export interface GatewayHandlers {
   updateOscSettings(ip: string, port: number, enabled: boolean): void
   revealFile(filePath: string): void
   listPorts(): Promise<PortInfo[]>
+  /** ロード済みジョブの本文。状態pushに載せない大きなデータを要求時に1回だけ返す。 */
+  getJobLines(): JobLines
 }
 
 export type ParseResult =
@@ -92,8 +98,14 @@ export async function dispatchRendererMessage(
     case 'soft-reset':
       handlers.softReset()
       break
-    case 'run-file':
-      handlers.runFile(message.lines, message.startLine)
+    case 'load-file':
+      handlers.loadFile(message.fileName, message.lines)
+      break
+    case 'clear-file':
+      handlers.clearFile()
+      break
+    case 'start':
+      handlers.start(message.startLine)
       break
     case 'pause':
       handlers.pause()

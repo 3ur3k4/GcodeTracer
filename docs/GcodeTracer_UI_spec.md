@@ -630,9 +630,8 @@ X  119.581   Y  76.025   Zoom 305%
 
 | 条件 | 結果 |
 |---|---|
-| 未接続 | disabled |
-| 接続済み・ファイル未読込・未実行 | disabled |
-| 接続済み・ファイル読込済・未実行 | **active** → クリックで `run-file` dispatch（再開ポイントがあればその行から） |
+| 未接続 or サーバに未登録（`job.loadedLines === 0`）| disabled |
+| 接続済み・登録済み・未実行 | **active** → クリックで `start` dispatch（再開ポイントがあればその行から。行配列は送らない）|
 | 接続済み・一時停止中 | **active** → クリックで `resume` dispatch |
 | 実行中（非一時停止） | disabled |
 
@@ -708,7 +707,7 @@ X  119.581   Y  76.025   Zoom 305%
 ### 5.2 IPC / Reactive 配列
 
 - Pinia の `ref<string[]>` はリアクティブ Proxy であり、そのまま `ipcRenderer.send` に渡すと Structured Clone エラーになる
-- `useIpc.ts` の `runFile()` では `Array.from(lines)` でプレーン配列に変換してから dispatch する
+- `useIpc.ts` の `loadFile()` では `Array.from(lines)` でプレーン配列に変換してから dispatch する
 
 ### 5.3 Canvas 描画
 

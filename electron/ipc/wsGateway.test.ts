@@ -86,7 +86,9 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
     home: vi.fn(),
     unlock: vi.fn(),
     softReset: vi.fn(),
-    runFile: vi.fn(),
+    loadFile: vi.fn(),
+    clearFile: vi.fn(),
+    start: vi.fn(),
     pause: vi.fn(),
     resume: vi.fn(),
     cancel: vi.fn(),
@@ -94,6 +96,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
     updateOscSettings: vi.fn(),
     revealFile: vi.fn(),
     listPorts: vi.fn(async () => []),
+    getJobLines: vi.fn(() => ({ fileName: null, lines: [] })),
     ...overrides,
   }
 }
@@ -132,6 +135,24 @@ describe('WsGateway 基本', () => {
 
     const reply = socket.sentMessages().find((m) => m.channel === 'listPorts')
     expect(reply).toEqual({ channel: 'listPorts', requestId: 'req-1', payload: [{ path: '/dev/ttyUSB0' }] })
+  })
+
+  it('jobLines は制御権に関わらず requestId 付きで応答する(閲覧専用クライアントも軌跡を描ける)', () => {
+    const handlers = makeHandlers({
+      getJobLines: vi.fn(() => ({ fileName: 'a.gcode', lines: ['G0 X1', 'G0 X2'] })),
+    })
+    const { connect } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({ channel: 'jobLines', requestId: 'req-9' })
+
+    const reply = socket.sentMessages().find((m) => m.channel === 'jobLines')
+    expect(reply).toEqual({
+      channel: 'jobLines',
+      requestId: 'req-9',
+      payload: { fileName: 'a.gcode', lines: ['G0 X1', 'G0 X2'] },
+    })
   })
 
   it('不正な dispatch ペイロードはスキーマ検証で拒否する', () => {

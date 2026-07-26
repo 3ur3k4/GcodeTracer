@@ -106,6 +106,11 @@ export class WsGateway implements Gateway {
       void this.handleListPorts(socket, message.requestId)
       return
     }
+    if (message.channel === 'jobLines') {
+      // ロード済みジョブの本文も読み取り専用。閲覧専用クライアント(ペンダント等)が軌跡を描くために使う。
+      this.sendTo(socket, { channel: 'jobLines', requestId: message.requestId, payload: this.handlers.getJobLines() })
+      return
+    }
     // channel === 'dispatch': payload は wsClientMessageSchema 内で rendererToMainMessageSchema により検証済み。
     this.handleDispatch(socket, message.payload)
   }

@@ -12,7 +12,8 @@ export class JobRunner {
   private readonly scheduler: GrblScheduler
   private readonly state: GrblState
 
-  private lines: string[] = []
+  // ロード済みジョブ(job/loadedJob.ts)から借りた参照。ここでは読み取りのみ行う。
+  private lines: readonly string[] = []
   private sentCount = 0
   private transmittedCount = 0
   private completedCount = 0
@@ -28,7 +29,7 @@ export class JobRunner {
     return this.running
   }
 
-  start(lines: string[], startLine = 0): void {
+  start(lines: readonly string[], startLine = 0): void {
     this.lines = lines
     this.sentCount = startLine
     this.transmittedCount = startLine

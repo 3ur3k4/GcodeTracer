@@ -31,9 +31,11 @@ const isRemote = computed(() => control.isRemote.value)
 const canOperate = computed(() => !isRemote.value || control.iAmController.value)
 const fileInput = ref<HTMLInputElement | null>(null)
 
+// 実行可否はサーバのロード済みジョブ(job.loadedLines)で判定する。ローカルの表示用コピーではなく
+// 「サーバに登録されているか」が実行の前提だから(設計書 §14.7)。
 const runActive = computed(() =>
   store.connection.connected &&
-  (store.job.paused || (!store.job.running && gcodeFile.lines.length > 0)),
+  (store.job.paused || (!store.job.running && store.job.loadedLines > 0)),
 )
 const hasResumePoint = computed(() => gcodeFile.resumeFromLine > 0)
 
@@ -63,6 +65,12 @@ const progressPercent = computed(() => {
 })
 
 function openFile(): void {
+  // 実行中(一時停止中を含む)の読み込みはサーバが拒否する(再開先が変わってしまうため / 設計書 §14.7)。
+  // 自動キャンセルはリモートでは他クライアントのジョブを無断で消すことになるため、明示的に確認する。
+  if (store.job.running) {
+    if (!window.confirm('ジョブを停止して新しいファイルを読み込みますか？')) return
+    ipc.cancel()
+  }
   fileInput.value?.click()
 }
 
@@ -72,19 +80,26 @@ function onFileChange(event: Event): void {
   if (!file) return
   const reader = new FileReader()
   reader.onload = () => {
-    if (store.job.running || store.job.paused) ipc.cancel()
     gcodeFile.load(file.name, String(reader.result ?? ''), window.api.getPathForFile(file))
+    // 実行対象としてサーバへ登録する。以後どのクライアントからでも start で開始・再開できる。
+    ipc.loadFile(file.name, gcodeFile.lines)
   }
   reader.readAsText(file)
   input.value = ''
+}
+
+function discardFile(): void {
+  ipc.clearFile()
+  gcodeFile.clear()
 }
 
 function runOrResume(): void {
   if (!store.connection.connected) return
   if (store.job.paused) {
     ipc.resume()
-  } else if (!store.job.running && gcodeFile.lines.length > 0) {
-    ipc.runFile(gcodeFile.lines, gcodeFile.resumeFromLine)
+  } else if (!store.job.running && store.job.loadedLines > 0) {
+    // lines は送らない。サーバが保持している登録済みジョブを、指定行から開始する。
+    ipc.start(gcodeFile.resumeFromLine)
   }
 }
 
@@ -104,7 +119,7 @@ function stop(): void {
     <span class="appName" :class="{ fullscreen: isFullscreen, remote: isRemote }">Gcode Tracer</span>
     <div class="separator" />
     <AppTooltip text="GCodeファイルを開く">
-      <button class="iconButton" aria-label="ファイルを開く" @click="openFile">
+      <button class="iconButton" aria-label="ファイルを開く" :disabled="!canOperate" @click="openFile">
         <FolderOpen :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
@@ -113,8 +128,8 @@ function stop(): void {
       <button
         class="iconButton"
         aria-label="ファイルを破棄"
-        :disabled="gcodeFile.lines.length === 0 || store.job.running || store.job.paused"
-        @click="gcodeFile.clear()"
+        :disabled="store.job.loadedLines === 0 || store.job.running || !canOperate"
+        @click="discardFile"
       >
         <X :size="17" :stroke-width="1.75" />
       </button>

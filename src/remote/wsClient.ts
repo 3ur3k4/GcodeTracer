@@ -6,25 +6,36 @@
  * 注入する。これにより useIpc.ts から上のレンダラは一切変更せずに Electron / リモート双方で動く。
  *
  * サーバ側の WsGateway と対になるプロトコル:
- *  - 送信: { channel: 'dispatch', payload } / { channel: 'listPorts', requestId }
- *  - 受信: { channel: 'stateChanged', payload } / { channel: 'listPorts', requestId, payload }
+ *  - 送信: { channel: 'dispatch', payload } / { channel: 'listPorts' | 'jobLines', requestId }
+ *  - 受信: { channel: 'stateChanged', payload } / { channel: 'listPorts' | 'jobLines', requestId, payload }
  */
 import type {
   AppState,
+  JobLines,
   PortInfo,
   WsClientMessage,
   WsServerMessage,
 } from '@shared/ipcContract'
 import type { GcodeTracerApi } from '../../electron/preload'
 
-const LIST_PORTS_TIMEOUT_MS = 5000
+const REQUEST_TIMEOUT_MS = 5000
 const RECONNECT_DELAY_MS = 1000
+
+/** requestId で相関させる request/response(Electron の invoke 相当)のチャンネル。 */
+type RequestChannel = 'listPorts' | 'jobLines'
+
+interface PendingRequest {
+  resolve: (payload: unknown) => void
+  reject: (err: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
 
 export function createWsApi(url: string): GcodeTracerApi {
   const stateListeners = new Set<(state: AppState) => void>()
   const controlIdListeners = new Set<(clientId: string) => void>()
   const linkListeners = new Set<(connected: boolean) => void>()
-  const pendingListPorts = new Map<string, { resolve: (ports: PortInfo[]) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>()
+  // requestId → 応答待ちの Promise。listPorts / jobLines が共有する。
+  const pending = new Map<string, PendingRequest>()
   // 未接続中に送ろうとしたフレームを貯め、open 時に flush する。
   const outbox: string[] = []
   // 直近の状態スナップショット。遅れて購読した listener にも即座に届けるためキャッシュする。
@@ -78,12 +89,12 @@ export function createWsApi(url: string): GcodeTracerApi {
     } else if (message.channel === 'stateChanged') {
       lastState = message.payload
       for (const listener of stateListeners) listener(message.payload)
-    } else if (message.channel === 'listPorts') {
-      const pending = pendingListPorts.get(message.requestId)
-      if (pending) {
-        clearTimeout(pending.timer)
-        pendingListPorts.delete(message.requestId)
-        pending.resolve(message.payload)
+    } else if (message.channel === 'listPorts' || message.channel === 'jobLines') {
+      const request = pending.get(message.requestId)
+      if (request) {
+        clearTimeout(request.timer)
+        pending.delete(message.requestId)
+        request.resolve(message.payload)
       }
     }
   }
@@ -92,6 +103,19 @@ export function createWsApi(url: string): GcodeTracerApi {
     const frame = JSON.stringify(message)
     if (socket && socket.readyState === WebSocket.OPEN) socket.send(frame)
     else outbox.push(frame)
+  }
+
+  /** requestId 付きの単発問い合わせ。応答が来るまで(またはタイムアウトまで)待つ。 */
+  function request<T>(channel: RequestChannel): Promise<T> {
+    const requestId = `${channel}-${++requestCounter}`
+    return new Promise<T>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(requestId)
+        reject(new Error(`サーバへの問い合わせ(${channel})がタイムアウトしました`))
+      }, REQUEST_TIMEOUT_MS)
+      pending.set(requestId, { resolve: resolve as (payload: unknown) => void, reject, timer })
+      send({ channel, requestId })
+    })
   }
 
   connect()
@@ -114,15 +138,11 @@ export function createWsApi(url: string): GcodeTracerApi {
       return () => stateListeners.delete(callback)
     },
     listPorts() {
-      const requestId = `lp-${++requestCounter}`
-      return new Promise<PortInfo[]>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          pendingListPorts.delete(requestId)
-          reject(new Error('ポート一覧の取得がタイムアウトしました'))
-        }, LIST_PORTS_TIMEOUT_MS)
-        pendingListPorts.set(requestId, { resolve, reject, timer })
-        send({ channel: 'listPorts', requestId })
-      })
+      return request<PortInfo[]>('listPorts')
+    },
+    // ロード済みジョブの本文(設計書 §14.7)。ファイルを読み込んでいないクライアントもこれで軌跡を描ける。
+    getJobLines() {
+      return request<JobLines>('jobLines')
     },
     // フルスクリーン切替は Electron ウィンドウ機能。ブラウザでは非対応(no-op / 発火しない)。
     onFullscreen() {

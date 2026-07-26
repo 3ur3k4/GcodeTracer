@@ -63,7 +63,9 @@ export class GrblState {
   }
 
   appendConsoleLine(direction: ConsoleLine['direction'], text: string, isError = false): void {
-    this.state.console.lines.push({ id: this.nextConsoleId++, direction, text, timestamp: Date.now() })
+    // エラーかどうかの判定はここ(parser のイベント種別)でしか行わない。表示側での再判定を避けるため、
+    // 全体フラグ(hasError)だけでなく行にも持たせる(設計書 §14.3)。
+    this.state.console.lines.push({ id: this.nextConsoleId++, direction, text, timestamp: Date.now(), isError })
     if (this.state.console.lines.length > MAX_CONSOLE_LINES) this.state.console.lines.shift()
     if (isError) this.state.console.hasError = true
     this.notify()
