@@ -49,8 +49,11 @@ src/pendant/
     PendantSheet.vue       下から出る確認シート(開始の 2 段階目)
   composables/
     usePendantGate.ts      操作可否の単一判定(§3)
-    usePendantJogStep.ts   ステップサイズの永続化(§5.3)
+    usePendantSettings.ts  レンダラ限定の永続値(§5.3)
 ```
+
+ペンダントは `PendantApp.vue` が Pinia ストアの購読(`store.init()`)を持つ。デスクトップの `App.vue` と
+同じ役割であり、どちらか一方しか mount されない(§1.1)。
 
 ### 1.3 共有するもの / しないもの
 
@@ -312,8 +315,11 @@ useIpc().start(startLine)
 
 | Composable | キー | 内容 |
 |---|---|---|
-| `usePendantJogStep` | `pendant.jogStep` | ジョグのステップサイズ |
-| 同上(または別途) | `pendant.centerTab` | 中央帯のタブ選択(軌跡 / 現在行) |
+| `usePendantSettings` | `pendant.jogStep` | ジョグのステップサイズ |
+| 同上 | `pendant.centerTab` | 中央帯のタブ選択(軌跡 / 現在行) |
+
+`useDisplayCalibration` と同じく**モジュールレベルの singleton ref** とし、全コンポーネントが同じ値を共有する。
+保存値が選択肢から外れていた場合(手で書き換えられた等)は既定へ戻す。
 
 ---
 

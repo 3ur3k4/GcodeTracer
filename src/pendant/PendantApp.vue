@@ -1,0 +1,354 @@
+<script setup lang="ts">
+/**
+ * ペンダントのルートコンポーネント(ペンダントUI仕様 §2.1)。
+ * 上=読むもの / 中=軌跡・現在行 / 下=親指で触るもの、の 3 帯構成。
+ *
+ * ここが持つのは帯の組み立てと、確認シート・未接続オーバーレイ・制御権の自動解放。
+ * 操作可否の判定は usePendantGate に、描画は toolPathRenderer に委ねる。
+ */
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useAppStore } from '@/stores/appStore'
+import { useIpc } from '@/composables/useIpc'
+import { usePendantGate } from '@/pendant/composables/usePendantGate'
+import { usePendantSettings } from '@/pendant/composables/usePendantSettings'
+import PendantHeader from '@/pendant/components/PendantHeader.vue'
+import PendantAlerts from '@/pendant/components/PendantAlerts.vue'
+import PendantVisualizer from '@/pendant/components/PendantVisualizer.vue'
+import PendantLineContext from '@/pendant/components/PendantLineContext.vue'
+import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
+import PendantJog from '@/pendant/components/PendantJog.vue'
+import PendantSheet from '@/pendant/components/PendantSheet.vue'
+import { WifiOff } from '@lucide/vue'
+
+type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin'
+
+const store = useAppStore()
+const ipc = useIpc()
+const gate = usePendantGate()
+const { centerTab } = usePendantSettings()
+
+const sheet = ref<SheetKind | null>(null)
+const showMpos = ref(false)
+
+let disposeInit: (() => void) | null = null
+
+/**
+ * 画面が隠れたら制御権を解放する(設計書 §14.4)。画面オフ・アプリ切替・ポケット行きで
+ * 誤タッチの窓が閉じる。復帰時の自動取得はしない(再取得は明示的な 1 タップ)。
+ * ジョブは止まらない — 制御権の解放は実行中ジョブに影響しない。
+ */
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'hidden' && gate.iAmController.value) gate.release()
+}
+
+onMounted(() => {
+  disposeInit = store.init()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+
+onUnmounted(() => {
+  disposeInit?.()
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
+
+const wposText = computed(() => ({
+  x: store.grbl.wpos.x.toFixed(3),
+  y: store.grbl.wpos.y.toFixed(3),
+  z: store.grbl.wpos.z.toFixed(3),
+}))
+
+function closeSheet(): void {
+  sheet.value = null
+}
+
+function startJob(): void {
+  // 再開ポイントはデスクトップのレンダラが保持しており、ペンダントからは参照できない。
+  // 当面は先頭からの実行のみとする(ペンダントUI仕様 §5.2)。
+  ipc.start(0)
+  closeSheet()
+}
+
+function setOrigin(axes: Array<'X' | 'Y' | 'Z'>): void {
+  for (const axis of axes) ipc.zero(axis)
+  closeSheet()
+}
+
+function gotoOrigin(): void {
+  ipc.gotoWorkZero()
+  closeSheet()
+}
+
+function runFromMenu(action: () => void): void {
+  action()
+  closeSheet()
+}
+</script>
+
+<template>
+  <div class="pendant">
+    <PendantHeader
+      :show-mpos="showMpos"
+      @toggle-pos="showMpos = !showMpos"
+      @open-menu="sheet = 'menu'"
+    />
+    <PendantAlerts />
+
+    <section class="center">
+      <!-- 接続・登録がない状態でも「表示するものがない画面」を作らない(§2.3) -->
+      <div v-if="!gate.serialConnected.value" class="notice">
+        <p class="noticeTitle">シリアル未接続</p>
+        <p class="noticeText">据置き端末から接続してください</p>
+      </div>
+      <div v-else-if="!gate.jobLoaded.value" class="notice">
+        <p class="bigCoords">
+          <span v-for="(value, axis) in wposText" :key="axis" class="bigAxis">
+            <span class="bigAxisName">{{ axis.toUpperCase() }}</span>{{ value }}
+          </span>
+        </p>
+        <p class="noticeText">ファイル未登録 — 据置き端末から読み込んでください</p>
+      </div>
+      <template v-else>
+        <div class="tabs">
+          <button class="tab" :class="{ active: centerTab === 'path' }" @click="centerTab = 'path'">軌跡</button>
+          <button class="tab" :class="{ active: centerTab === 'lines' }" @click="centerTab = 'lines'">現在行</button>
+        </div>
+        <PendantVisualizer v-if="centerTab === 'path'" />
+        <PendantLineContext v-else />
+      </template>
+    </section>
+
+    <PendantJobControls @request-start="sheet = 'start'" />
+    <PendantJog @request-set-origin="sheet = 'setOrigin'" @request-goto-origin="sheet = 'gotoOrigin'" />
+
+    <!-- 未接続は画面を占める警告として出す。小さなインジケータは小画面で見落とされる(§14.6) -->
+    <div v-if="!gate.linkConnected.value" class="offline">
+      <WifiOff :size="40" :stroke-width="1.5" />
+      <p class="offlineTitle">サーバ未接続</p>
+      <p class="offlineText">操作は届きません(再接続中…)</p>
+    </div>
+
+    <PendantSheet :open="sheet === 'menu'" title="その他の操作" @close="closeSheet">
+      <div class="sheetColumn">
+        <button class="sheetButton" :disabled="!gate.canHome.value" @click="runFromMenu(() => ipc.home())">
+          ホーミング ($H)
+        </button>
+        <button class="sheetButton" :disabled="!gate.canUnlock.value" @click="runFromMenu(() => ipc.unlock())">
+          アンロック ($X)
+        </button>
+        <button
+          class="sheetButton danger"
+          :disabled="!gate.canSoftReset.value"
+          @click="runFromMenu(() => ipc.softReset())"
+        >
+          ソフトリセット (Ctrl-X)
+        </button>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet :open="sheet === 'start'" title="このファイルを実行します" @close="closeSheet">
+      <p class="sheetInfo">
+        <span class="sheetFile">{{ store.job.fileName }}</span>
+        <span class="sheetMeta">{{ store.job.loadedLines.toLocaleString() }} 行 · 先頭から実行</span>
+      </p>
+      <div class="sheetRow">
+        <button class="sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="sheetButton primary" @click="startJob">実行する</button>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet :open="sheet === 'setOrigin'" title="現在位置を原点にします" @close="closeSheet">
+      <!-- どこを原点にしようとしているかが見えないまま確定させない(§5.2) -->
+      <div class="sheetCoords">
+        <span v-for="(value, axis) in wposText" :key="axis" class="sheetAxis">
+          <span class="sheetAxisName">{{ axis.toUpperCase() }}</span>{{ value }}
+        </span>
+      </div>
+      <div class="sheetRow">
+        <button class="sheetButton" @click="setOrigin(['X'])">X</button>
+        <button class="sheetButton" @click="setOrigin(['Y'])">Y</button>
+        <button class="sheetButton" @click="setOrigin(['Z'])">Z</button>
+        <button class="sheetButton primary" @click="setOrigin(['X', 'Y', 'Z'])">全て</button>
+      </div>
+      <!-- キャンセルは軸ボタンと行を分ける(誤って軸を押す位置に置かない) -->
+      <div class="sheetRow">
+        <button class="sheetButton wide" @click="closeSheet">キャンセル</button>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet :open="sheet === 'gotoOrigin'" title="原点 (X0 Y0 Z0) へ移動します" @close="closeSheet">
+      <p class="sheetWarn">⚠ 早送りで直線移動します。経路上の障害物を確認してください</p>
+      <div class="sheetRow">
+        <button class="sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="sheetButton primary" @click="gotoOrigin">移動する</button>
+      </div>
+    </PendantSheet>
+  </div>
+</template>
+
+<style scoped>
+.pendant {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  /* モバイルブラウザの URL バー伸縮に追従させる。ページ本体はスクロールさせない */
+  height: 100dvh;
+  overflow: hidden;
+  background-color: var(--bg);
+  touch-action: manipulation;
+}
+.center {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg);
+}
+.tabs {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+}
+.tab {
+  flex: 1;
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: transparent;
+  font-size: 14px;
+  color: var(--ts);
+}
+.tab.active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.notice {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  text-align: center;
+}
+.noticeTitle {
+  margin: 0;
+  font-size: 18px;
+  color: var(--tp);
+}
+.noticeText {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ts);
+}
+.bigCoords {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+}
+.bigAxis {
+  font-family: var(--font-mono);
+  font-size: 32px;
+  color: var(--tp);
+}
+.bigAxisName {
+  margin-right: var(--space-2);
+  font-size: 14px;
+  color: var(--ts);
+}
+.offline {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  background-color: color-mix(in srgb, var(--bg) 92%, var(--danger));
+  color: var(--danger);
+}
+.offlineTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+}
+.offlineText {
+  margin: 0;
+  font-size: 14px;
+  color: var(--ts);
+}
+.sheetColumn {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.sheetRow {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.sheetButton {
+  flex: 1;
+  min-height: 52px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: transparent;
+  font-size: 15px;
+  color: var(--tp);
+  touch-action: manipulation;
+}
+.sheetButton:disabled {
+  opacity: 0.3;
+}
+.sheetButton.primary {
+  border-color: var(--accent);
+  background-color: var(--accent);
+  color: var(--surface);
+}
+.sheetButton.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+.sheetButton.wide {
+  flex: 1;
+}
+.sheetInfo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+}
+.sheetFile {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  color: var(--tp);
+  overflow-wrap: anywhere;
+}
+.sheetMeta {
+  font-size: 13px;
+  color: var(--ts);
+}
+.sheetCoords {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.sheetAxis {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  color: var(--tp);
+}
+.sheetAxisName {
+  margin-right: var(--space-2);
+  font-size: 12px;
+  color: var(--ts);
+}
+.sheetWarn {
+  margin: 0;
+  font-size: 13px;
+  color: var(--warning);
+}
+</style>
