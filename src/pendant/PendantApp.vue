@@ -10,7 +10,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
 import { usePendantGate } from '@/pendant/composables/usePendantGate'
-import { usePendantSettings } from '@/pendant/composables/usePendantSettings'
+import { JOG_STEPS, usePendantSettings } from '@/pendant/composables/usePendantSettings'
 import PendantHeader from '@/pendant/components/PendantHeader.vue'
 import PendantAlerts from '@/pendant/components/PendantAlerts.vue'
 import PendantVisualizer from '@/pendant/components/PendantVisualizer.vue'
@@ -20,12 +20,12 @@ import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
 import { WifiOff } from '@lucide/vue'
 
-type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin'
+type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step'
 
 const store = useAppStore()
 const ipc = useIpc()
 const gate = usePendantGate()
-const { centerTab } = usePendantSettings()
+const { centerTab, jogStep } = usePendantSettings()
 
 const sheet = ref<SheetKind | null>(null)
 const showMpos = ref(false)
@@ -122,7 +122,11 @@ function runFromMenu(action: () => void): void {
     </section>
 
     <PendantJobControls @request-start="sheet = 'start'" />
-    <PendantJog @request-set-origin="sheet = 'setOrigin'" @request-goto-origin="sheet = 'gotoOrigin'" />
+    <PendantJog
+      @request-set-origin="sheet = 'setOrigin'"
+      @request-goto-origin="sheet = 'gotoOrigin'"
+      @request-step="sheet = 'step'"
+    />
 
     <!-- 未接続は画面を占める警告として出す。小さなインジケータは小画面で見落とされる(§14.6) -->
     <div v-if="!gate.linkConnected.value" class="offline">
@@ -176,6 +180,24 @@ function runFromMenu(action: () => void): void {
         <button class="sheetButton primary" @click="setOrigin(['X', 'Y', 'Z'])">全て</button>
       </div>
       <!-- キャンセルは軸ボタンと行を分ける(誤って軸を押す位置に置かない) -->
+      <div class="sheetRow">
+        <button class="sheetButton wide" @click="closeSheet">キャンセル</button>
+      </div>
+    </PendantSheet>
+
+    <!-- ステップは機械が動く操作ではないため確認ではなく選択のみ。行き過ぎる(周回する)のを避けて直接選ばせる -->
+    <PendantSheet :open="sheet === 'step'" title="ステップサイズ" @close="closeSheet">
+      <div class="sheetRow">
+        <button
+          v-for="size in JOG_STEPS"
+          :key="size"
+          class="sheetButton"
+          :class="{ primary: jogStep === size }"
+          @click="jogStep = size; closeSheet()"
+        >
+          {{ size }}
+        </button>
+      </div>
       <div class="sheetRow">
         <button class="sheetButton wide" @click="closeSheet">キャンセル</button>
       </div>
