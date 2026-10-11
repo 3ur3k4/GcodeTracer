@@ -60,6 +60,12 @@ export function usePendantGate() {
     canPause: computed(() => machineReady.value && jobActive.value && !paused.value),
     canStop: computed(() => machineReady.value && jobActive.value),
     canSoftReset: machineReady,
+    /**
+     * ファイルの読み込み(登録)。機械は動かないためシリアル接続は不要だが、実行中・一時停止中は
+     * サーバが拒否する(再開先が変わるため / §14.7)ので無効にする。デスクトップのような
+     * 「停止して読み込む」はペンダントでは提供しない(手元での誤爆でジョブを失わないため)。
+     */
+    canLoadFile: computed(() => operable.value && !jobActive.value),
     /** 制御権の取得・解放はシリアル接続に依らない(接続前でも取れる)。 */
     canAcquire: computed(() => linkConnected.value && controlAvailable.value),
     canRelease: computed(() => linkConnected.value && iAmController.value),

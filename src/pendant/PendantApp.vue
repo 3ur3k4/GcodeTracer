@@ -9,6 +9,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
+import { useGcodeFileStore } from '@/stores/gcodeFileStore'
 import { usePendantGate } from '@/pendant/composables/usePendantGate'
 import { JOG_STEPS, usePendantSettings } from '@/pendant/composables/usePendantSettings'
 import PendantHeader from '@/pendant/components/PendantHeader.vue'
@@ -18,12 +19,13 @@ import PendantLineContext from '@/pendant/components/PendantLineContext.vue'
 import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
 import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
-import { ListOrdered, Spline, WifiOff } from '@lucide/vue'
+import { FolderOpen, ListOrdered, Spline, WifiOff } from '@lucide/vue'
 
 type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step'
 
 const store = useAppStore()
 const ipc = useIpc()
+const gcodeFile = useGcodeFileStore()
 const gate = usePendantGate()
 const { centerTab, jogStep } = usePendantSettings()
 
@@ -56,6 +58,29 @@ const wposText = computed(() => ({
   y: store.grbl.wpos.y.toFixed(3),
   z: store.grbl.wpos.z.toFixed(3),
 }))
+
+const fileInput = ref<HTMLInputElement | null>(null)
+
+function openFilePicker(): void {
+  if (!gate.canLoadFile.value) return
+  // ファイル選択はユーザー操作の中で同期的に開く必要がある(モバイルブラウザの制約)
+  fileInput.value?.click()
+  closeSheet()
+}
+
+function onFileChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  const reader = new FileReader()
+  reader.onload = () => {
+    // 選択中に他端末がジョブを開始・制御権を奪った場合はサーバ側で破棄される。表示は状態pushで戻る。
+    gcodeFile.load(file.name, String(reader.result ?? ''))
+    ipc.loadFile(file.name, gcodeFile.lines)
+  }
+  reader.readAsText(file)
+}
 
 function closeSheet(): void {
   sheet.value = null
@@ -109,7 +134,11 @@ function runFromMenu(action: () => void): void {
             <span class="bigAxisName">{{ axis.toUpperCase() }}</span>{{ value }}
           </span>
         </p>
-        <p class="noticeText">ファイル未登録 — 据置き端末から読み込んでください</p>
+        <p class="noticeText">ファイル未登録</p>
+        <button class="loadButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
+          <FolderOpen :size="18" :stroke-width="1.75" />
+          ファイルを読み込む
+        </button>
       </div>
       <template v-else>
         <!--
@@ -155,8 +184,17 @@ function runFromMenu(action: () => void): void {
       <p class="offlineText">操作は届きません(再接続中…)</p>
     </div>
 
+    <!--
+      accept で拡張子を絞ると、iOS は .gcode/.nc などの未知の拡張子を選択不可(灰色)にしてしまう。
+      テキストとして読めないファイルは行として解釈されないだけなので、絞らない。
+    -->
+    <input ref="fileInput" class="hiddenInput" type="file" @change="onFileChange" />
+
     <PendantSheet :open="sheet === 'menu'" title="その他の操作" @close="closeSheet">
       <div class="sheetColumn">
+        <button class="sheetButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
+          ファイルを読み込む
+        </button>
         <button class="sheetButton" :disabled="!gate.canHome.value" @click="runFromMenu(() => ipc.home())">
           ホーミング ($H)
         </button>
@@ -301,6 +339,26 @@ function runFromMenu(action: () => void): void {
   margin: 0;
   font-size: 13px;
   color: var(--ts);
+}
+.loadButton {
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background-color: transparent;
+  font-size: 15px;
+  color: var(--tp);
+  touch-action: manipulation;
+}
+.loadButton:disabled {
+  opacity: 0.3;
+}
+.hiddenInput {
+  display: none;
 }
 .bigCoords {
   display: flex;
