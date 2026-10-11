@@ -5,6 +5,8 @@
 - `parser.ts`: 受信した生データ(改行区切り)を構造化イベント(ok/error/status/alarm/feedback/welcome)へ変換する唯一の箇所。ステートレス(改行フレーミングのバッファのみ内部に持つ)。
 - `state.ts`: `parser.ts` のイベントを集約し `AppState` を保持する唯一の場所(Single Source of Truth)。WCO(ワーク座標オフセット)のキャッシュなど、複数レポートをまたぐ記憶はここが担う。
 - `scheduler.ts`: Character-Counting方式のコマンドキュー + リアルタイムコマンド(`?`/`~`/`!`/0x18)の優先送信 + ACKベースのステータスポーリング。
+- `sanitize.ts`: 送信直前の 1 行からコメント(`( ... )` / `;` 以降)と非ASCII文字を取り除く。`scheduler.ts` の `enqueue()` だけが呼ぶ。
+  行は消さずに空行として残す(GRBL は空行にも ok を返すため、ジョブの行番号と ACK の対応が崩れない)。
 - `errors.ts`: `error:N`/`ALARM:N` を人間可読な説明文に変換する辞書(表示専用)。
 
 ## やってはいけないこと(不変条件)

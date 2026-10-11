@@ -9,6 +9,7 @@
  *   備えて間隔を補正したリトライを行い、固定setIntervalのfire-and-forgetにはしない。
  */
 import type { Transport } from '../serial/transport'
+import { sanitizeGcodeLine } from './sanitize'
 
 export const REALTIME_STATUS_QUERY = '?'
 export const REALTIME_CYCLE_START_RESUME = '~'
@@ -53,9 +54,11 @@ export class GrblScheduler {
    * 通常コマンド(改行なしでよい)をキューに積む。
    * onCompleteは「このコマンド自身」のok/error受信時にのみ呼ばれる(FIFO順で対応付けるため、
    * コンソール送信とジョブ送信が同じキューを共有しても互いの進捗を誤って進めない)。
+   * 送信前にコメントと非ASCIIを取り除く(sanitize.ts)。結果は ASCII のみのため、文字数=バイト数として
+   * RXバッファを数えられる。コメントだけの行も空行として送り、GRBL の ok で対応付けを保つ。
    */
   enqueue(line: string, onComplete?: (result: AckResult) => void, onSend?: () => void): void {
-    const command = line.endsWith('\n') ? line : `${line}\n`
+    const command = `${sanitizeGcodeLine(line)}\n`
     this.queue.push({ command, byteLength: command.length, onComplete, onSend })
     this.pump()
   }

@@ -21,6 +21,18 @@ class RecordingTransport implements Transport {
 }
 
 describe('GrblScheduler character-counting', () => {
+  it('送信前にコメントを取り除き、整形後のバイト数でバッファを数える', () => {
+    const transport = new RecordingTransport()
+    const scheduler = new GrblScheduler(transport, { rxBufferSize: 127 })
+
+    scheduler.enqueue('G1 X1 (日本語のコメント) ; 末尾コメント')
+    scheduler.enqueue('(コメントだけの行)')
+
+    // コメントだけの行も空行として送る(GRBL は ok を返すため、ACK の対応付けが崩れない)。
+    expect(transport.writes).toEqual(['G1 X1\n', '\n'])
+    expect(scheduler.bufferUsage).toBe('G1 X1\n'.length + 1)
+  })
+
   it('sends a queued command immediately when the buffer has room', () => {
     const transport = new RecordingTransport()
     const scheduler = new GrblScheduler(transport, { rxBufferSize: 127 })

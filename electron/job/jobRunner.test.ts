@@ -35,6 +35,17 @@ async function flushUntilDone(jobRunner: JobRunner, maxTicks = 50): Promise<void
 }
 
 describe('JobRunner', () => {
+  it('コメントを除いて送り、コメントだけの行も 1 行として数えて完走する', async () => {
+    const { transport, state, jobRunner } = setupHarness()
+    await transport.open()
+
+    jobRunner.start(['(花のスケッチ)', 'G0 X1 ; 移動', 'G1 X2 (線)'])
+    await flushUntilDone(jobRunner)
+
+    expect(transport.writes).toEqual(['\n', 'G0 X1\n', 'G1 X2\n'])
+    expect(state.getState().job).toMatchObject({ running: false, currentLine: 3, totalLines: 3 })
+  })
+
   it('sends all lines via the scheduler and reaches completion', async () => {
     const { transport, state, jobRunner } = setupHarness()
     await transport.open()
