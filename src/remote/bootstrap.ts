@@ -5,6 +5,7 @@
  *
  * 同一の dist バンドルが両モードで動く(設計書 §4)。判定は `window.api` の有無のみで行う。
  */
+import { resolveAccessKey } from './accessKey'
 import { createWsApi } from './wsClient'
 
 export function ensureApi(): void {
@@ -13,6 +14,13 @@ export function ensureApi(): void {
 }
 
 function resolveWsUrl(): string {
+  const base = resolveWsBaseUrl()
+  // アクセスキー(設計書 §8)はサーバの WsGateway が接続受理時に照合する。キー無しなら付けない。
+  const accessKey = resolveAccessKey()
+  return accessKey ? `${base}/?key=${encodeURIComponent(accessKey)}` : base
+}
+
+function resolveWsBaseUrl(): string {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   // dev:server(`vite --mode server`)時は、ページを配信する Vite dev サーバと WS バックエンド
   // (server.ts)がポート違いになる。VITE_WS_PORT が注入されていれば同一ホストのそのポートへ繋ぐ。

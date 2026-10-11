@@ -54,17 +54,26 @@ async function main(): Promise<void> {
   const config = loadServerConfig(args)
   const settingsPath = defaultSettingsPath()
 
-  // HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバ。
+  // 入口ごとに HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバを立てる。
+  // port は tailnet/LAN 内専用、publicPort(任意)は Funnel 等の公開用でアクセスキー必須(設計書 §8)。
   let stateRef: GrblState | null = null
-  const httpServer = http.createServer((req, res) => handleHttpRequest(req, res, stateRef))
-  const wss = new WebSocketServer({ server: httpServer })
+  const createListener = () => {
+    const httpServer = http.createServer((req, res) => handleHttpRequest(req, res, stateRef))
+    return { httpServer, wss: new WebSocketServer({ server: httpServer }) }
+  }
+  const privateListener = createListener()
+  const publicListener = config.publicPort === undefined ? null : createListener()
+  const listeners = publicListener ? [privateListener, publicListener] : [privateListener]
 
   const app = createApp({
     createGateway: (state, handlers) => {
       stateRef = state
       // 設定ファイルの OSC 既定値を初期状態へ反映する(接続クライアントより前に適用)。
       state.setOscSettings(config.osc)
-      return new WsGateway(wss, state, handlers)
+      const entrances = publicListener
+        ? [{ server: privateListener.wss }, { server: publicListener.wss, accessKey: config.accessKey }]
+        : [{ server: privateListener.wss, accessKey: config.accessKey }]
+      return new WsGateway(entrances, state, handlers)
     },
     createTransport: () => new SerialTransport(),
     // Finder で開くはリモートでは無意味(設計書 §6)。no-op を注入する。
@@ -72,17 +81,28 @@ async function main(): Promise<void> {
     settingsStore: createFileSettingsStore(settingsPath, (message) => console.error(message)),
   })
 
-  httpServer.listen(config.port, config.host, () => {
-    console.log(`Gcode Tracer リモートサーバを起動しました: http://${config.host}:${config.port}`)
+  privateListener.httpServer.listen(config.port, config.host, () => {
+    console.log(`Gcode Tracer リモートサーバを起動しました`)
+    console.log(
+      publicListener || !config.accessKey
+        ? `  内部用入口: http://${config.host}:${config.port}(アクセスキー不要。tailnet/LAN 内専用 — Funnel で公開しないこと)`
+        : `  入口: http://${config.host}:${config.port}(アクセスキー必須。リンクに ?key=<accessKey> を付けて共有)`,
+    )
+    if (publicListener) {
+      console.log(`  公開用入口: http://${config.host}:${config.publicPort}(アクセスキー必須。Funnel の転送先はこちら)`)
+    }
     console.log(`  静的配信: ${RENDERER_DIST}`)
     console.log(`  設定の保存先: ${settingsPath}`)
     console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
   })
+  publicListener?.httpServer.listen(config.publicPort, config.host)
 
   const shutdown = (signal: string): void => {
     console.log(`\n${signal} を受信しました。停止します...`)
-    wss.close()
-    httpServer.close()
+    for (const { wss, httpServer } of listeners) {
+      wss.close()
+      httpServer.close()
+    }
     void app.dispose().finally(() => process.exit(0))
   }
   process.on('SIGINT', () => shutdown('SIGINT'))

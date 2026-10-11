@@ -35,7 +35,8 @@ function shouldRedirectToPendant(): boolean {
 
 if (shouldRedirectToPendant()) {
   // replace: 戻るボタンでルートへ戻ると再びリダイレクトされる(ループに見える)のを避ける
-  window.location.replace(PENDANT_PATH)
+  // クエリは引き継ぐ(アクセスキーを保存できない環境では URL の ?key= が唯一の持ち主のため)
+  window.location.replace(PENDANT_PATH + window.location.search)
 } else {
   const isPendant = window.location.pathname.startsWith(PENDANT_PATH)
   createApp(isPendant ? PendantApp : App).use(createPinia()).mount('#app')

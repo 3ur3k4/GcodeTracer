@@ -9,12 +9,13 @@
  *  - 送信: { channel: 'dispatch', payload } / { channel: 'listPorts' | 'jobLines', requestId }
  *  - 受信: { channel: 'stateChanged', payload } / { channel: 'listPorts' | 'jobLines', requestId, payload }
  */
-import type {
-  AppState,
-  JobLines,
-  PortInfo,
-  WsClientMessage,
-  WsServerMessage,
+import {
+  WS_CLOSE_UNAUTHORIZED,
+  type AppState,
+  type JobLines,
+  type PortInfo,
+  type WsClientMessage,
+  type WsServerMessage,
 } from '@shared/ipcContract'
 import type { GcodeTracerApi } from '../../electron/preload'
 
@@ -61,8 +62,13 @@ export function createWsApi(url: string): GcodeTracerApi {
       for (const frame of outbox.splice(0)) socket?.send(frame)
     }
     socket.onmessage = (event) => onFrame(String(event.data))
-    socket.onclose = () => {
+    socket.onclose = (event) => {
       setLinkConnected(false)
+      // アクセスキー不一致は何度繋いでも通らない。再接続を止める(正しいリンクで開き直す)。
+      if (event.code === WS_CLOSE_UNAUTHORIZED) {
+        console.error('アクセスキーが一致しないため、サーバに接続を拒否されました。共有リンクを開き直してください。')
+        return
+      }
       scheduleReconnect()
     }
     socket.onerror = () => socket?.close()

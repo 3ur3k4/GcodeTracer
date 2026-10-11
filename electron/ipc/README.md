@@ -21,6 +21,8 @@
   - 制御権ポリシー(設計書 §8): 接続ごとに `clientId` を割当て `hello` で通知。制御権を持つ 1 クライアントのみ機械操作でき、
     他は閲覧専用(dispatch を破棄)。`acquire-control`/`release-control` は接続スコープのため Gateway が処理し、
     保持者は `state.ts` が単一管理(`setControlHolder`)。取得は先着優先、解放/切断で null に戻す(切断時ジョブは継続)。
+    入口(`WsEntrance`)は複数持てる(内部用 `port` と公開用 `publicPort`)。clientId・制御権・状態 push は全入口で共通。
+    `accessKey` 付きの入口では、接続 URL の `key` クエリが一致しない接続を clientId を振らずに 4401(`WS_CLOSE_UNAUTHORIZED`)で閉じる(認証はこの接続受理の 1 箇所のみ)。
     切断は close だけでなく ping/pong ハートビート(5 秒周期)でも検知する。回線断で half-open になったソケットが制御権を握り続けないよう、1 周期無応答なら terminate して解放する。
     Electron(`gateway.ts`)は単一クライアントに `LOCAL_CONTROL_ID` を自動付与し、常に操作可能。
 

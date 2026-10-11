@@ -61,6 +61,22 @@ describe('loadServerConfig', () => {
     expect(() => loadServerConfig({ configPath: file, listPorts: false })).toThrow(/設定が不正/)
   })
 
+  it('publicPort は accessKey と組で使える', () => {
+    const file = writeTmpConfig(JSON.stringify({ port: 8080, publicPort: 8081, accessKey: 'k'.repeat(16) }))
+    const cfg = loadServerConfig({ configPath: file, listPorts: false })
+    expect(cfg.publicPort).toBe(8081)
+  })
+
+  it('accessKey 無しの publicPort は起動エラーにする(キー無しの公開入口を作らない)', () => {
+    const file = writeTmpConfig(JSON.stringify({ publicPort: 8081 }))
+    expect(() => loadServerConfig({ configPath: file, listPorts: false })).toThrow(/accessKey が必要/)
+  })
+
+  it('publicPort が port と同じなら起動エラーにする', () => {
+    const file = writeTmpConfig(JSON.stringify({ port: 8080, publicPort: 8080, accessKey: 'k'.repeat(16) }))
+    expect(() => loadServerConfig({ configPath: file, listPorts: false })).toThrow(/別の番号/)
+  })
+
   it('不正 JSON は起動エラーにする', () => {
     const file = writeTmpConfig('{ not json')
     expect(() => loadServerConfig({ configPath: file, listPorts: false })).toThrow(/JSON 解析/)

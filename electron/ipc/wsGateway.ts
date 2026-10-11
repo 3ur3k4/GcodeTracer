@@ -12,12 +12,18 @@
  * 制御権ポリシー(設計書 §8):
  * - 接続ごとに clientId を割り当て、hello で通知する。制御権を持つ 1 クライアントのみ操作でき、他は閲覧専用。
  * - 制御権は state.ts が単一管理する(holderId)。取得は先着優先(奥取不可)、解放/切断で null に戻す。
+ * - 接続の受理はここ 1 箇所で判定する。入口(WsEntrance)は複数持てる(例: tailnet 内専用と Funnel 公開)。
+ *   accessKey 付きの入口では、接続 URL の `key` クエリが一致しない接続を clientId を振らずに
+ *   WS_CLOSE_UNAUTHORIZED で閉じる(状態も送らない)。入口が違っても clientId・制御権・状態 push は共通。
  * - 切断の検知は close イベントだけに頼らない。回線断・電波不良では TCP が half-open のまま残り close が
  *   届かず、消えたクライアントが制御権を握り続ける。そこで ping/pong のハートビートを打ち、
  *   1 周期のあいだ pong(または任意のフレーム)が返らないソケットは切断扱いにして制御権を解放する。
  */
+import { createHash, timingSafeEqual } from 'node:crypto'
+import type { IncomingMessage } from 'node:http'
 import type { WebSocket, WebSocketServer } from 'ws'
 import {
+  WS_CLOSE_UNAUTHORIZED,
   wsClientMessageSchema,
   type PortInfo,
   type RendererToMainMessage,
@@ -38,8 +44,21 @@ export interface WsGatewayOptions {
   heartbeatIntervalMs?: number
 }
 
+/** 接続を受け付ける入口。入口ごとにアクセスキーの要否が決まる。 */
+export interface WsEntrance {
+  server: WebSocketServer
+  /** 設定時は接続 URL の `key` クエリとの一致を必須にする。未設定なら認証なし。 */
+  accessKey?: string
+}
+
+interface BoundEntrance {
+  server: WebSocketServer
+  keyDigest: Buffer | null
+  onConnection: (socket: WebSocket, req?: IncomingMessage) => void
+}
+
 export class WsGateway implements Gateway {
-  private readonly wss: WebSocketServer
+  private readonly entrances: BoundEntrance[]
   private readonly state: GrblState
   private readonly handlers: GatewayHandlers
   private readonly push: StatePushThrottle
@@ -54,13 +73,20 @@ export class WsGateway implements Gateway {
   private unsubscribeState: (() => void) | null = null
 
   constructor(
-    wss: WebSocketServer,
+    entrances: WsEntrance[],
     state: GrblState,
     handlers: GatewayHandlers,
     options: WsGatewayOptions = {},
   ) {
     const pushIntervalMs = options.pushIntervalMs ?? DEFAULT_PUSH_INTERVAL_MS
-    this.wss = wss
+    this.entrances = entrances.map((entrance) => {
+      const keyDigest = entrance.accessKey === undefined ? null : digest(entrance.accessKey)
+      return {
+        server: entrance.server,
+        keyDigest,
+        onConnection: (socket: WebSocket, req?: IncomingMessage) => this.onConnection(socket, keyDigest, req),
+      }
+    })
     this.state = state
     this.handlers = handlers
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS
@@ -70,7 +96,7 @@ export class WsGateway implements Gateway {
   }
 
   start(): void {
-    this.wss.on('connection', this.onConnection)
+    for (const entrance of this.entrances) entrance.server.on('connection', entrance.onConnection)
     this.unsubscribeState = this.state.onChange((state) => this.push.schedule(state))
     this.heartbeatTimer = setInterval(() => this.heartbeat(), this.heartbeatIntervalMs)
   }
@@ -78,7 +104,7 @@ export class WsGateway implements Gateway {
   stop(): void {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
     this.heartbeatTimer = null
-    this.wss.off('connection', this.onConnection)
+    for (const entrance of this.entrances) entrance.server.off('connection', entrance.onConnection)
     this.unsubscribeState?.()
     this.unsubscribeState = null
     this.push.stop()
@@ -102,7 +128,11 @@ export class WsGateway implements Gateway {
     }
   }
 
-  private onConnection = (socket: WebSocket): void => {
+  private onConnection(socket: WebSocket, keyDigest: Buffer | null, req?: IncomingMessage): void {
+    if (!isAuthorized(keyDigest, req)) {
+      socket.close(WS_CLOSE_UNAUTHORIZED, 'unauthorized')
+      return
+    }
     const clientId = `c-${++this.clientCounter}`
     this.clients.set(socket, clientId)
     socket.on('message', (data: unknown) => {
@@ -207,4 +237,16 @@ export class WsGateway implements Gateway {
   private sendTo(socket: WebSocket, message: WsServerMessage): void {
     if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(message))
   }
+}
+
+/** 接続 URL の `key` が入口のキーと一致するか。長さの違いも含めて比較時間から漏らさないようハッシュで比べる。 */
+function isAuthorized(keyDigest: Buffer | null, req: IncomingMessage | undefined): boolean {
+  if (keyDigest === null) return true
+  const key = new URL(req?.url ?? '/', 'http://localhost').searchParams.get('key')
+  if (key === null) return false
+  return timingSafeEqual(digest(key), keyDigest)
+}
+
+function digest(value: string): Buffer {
+  return createHash('sha256').update(value).digest()
 }

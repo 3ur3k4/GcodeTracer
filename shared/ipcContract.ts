@@ -204,3 +204,7 @@ export type WsServerMessage =
   | { channel: 'stateChanged'; payload: AppState }
   | { channel: 'listPorts'; requestId: string; payload: PortInfo[] }
   | { channel: 'jobLines'; requestId: string; payload: JobLines }
+
+// アクセスキー不一致で接続を拒否したときの close コード(設計書 §8)。4000 番台はアプリ定義用。
+// クライアントはこれを受けたら再接続を止める(同じキーで何度繋いでも通らないため)。
+export const WS_CLOSE_UNAUTHORIZED = 4401

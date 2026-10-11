@@ -3,7 +3,7 @@ import type { WebSocket, WebSocketServer } from 'ws'
 import { GrblState } from '../grbl/state'
 import { WsGateway } from './wsGateway'
 import type { GatewayHandlers } from './dispatcher'
-import type { WsClientMessage, WsServerMessage } from '../../shared/ipcContract'
+import { WS_CLOSE_UNAUTHORIZED, type WsClientMessage, type WsServerMessage } from '../../shared/ipcContract'
 
 /**
  * 実ネットワークを使わず WsGateway を検証するための最小フェイク。
@@ -28,7 +28,10 @@ class FakeSocket {
     this.sent.push(data)
   }
 
-  close(): void {
+  closeCode: number | undefined
+
+  close(code?: number): void {
+    this.closeCode = code
     this.readyState = 0
     this.emit('close', undefined)
   }
@@ -72,9 +75,9 @@ class FakeSocket {
 }
 
 class FakeServer {
-  private connectionCb: ((socket: FakeSocket) => void) | null = null
+  private connectionCb: ((socket: FakeSocket, req: { url: string }) => void) | null = null
 
-  on(event: string, cb: (socket: FakeSocket) => void): this {
+  on(event: string, cb: (socket: FakeSocket, req: { url: string }) => void): this {
     if (event === 'connection') this.connectionCb = cb
     return this
   }
@@ -83,8 +86,8 @@ class FakeServer {
     return this
   }
 
-  connect(socket: FakeSocket): void {
-    this.connectionCb?.(socket)
+  connect(socket: FakeSocket, url = '/'): void {
+    this.connectionCb?.(socket, { url })
   }
 }
 
@@ -118,7 +121,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
 function setup(handlers: GatewayHandlers, pushIntervalMs = 0) {
   const state = new GrblState()
   const server = new FakeServer()
-  const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, { pushIntervalMs })
+  const gateway = new WsGateway([{ server: server as unknown as WebSocketServer }], state, handlers, { pushIntervalMs })
   gateway.start()
   const connect = (socket: FakeSocket) => server.connect(socket as unknown as WebSocket & FakeSocket)
   return { state, server, gateway, connect }
@@ -270,7 +273,7 @@ describe('WsGateway ハートビート', () => {
   function setupWithHeartbeat(handlers: GatewayHandlers, heartbeatIntervalMs: number) {
     const state = new GrblState()
     const server = new FakeServer()
-    const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, {
+    const gateway = new WsGateway([{ server: server as unknown as WebSocketServer }], state, handlers, {
       pushIntervalMs: 0,
       heartbeatIntervalMs,
     })
@@ -330,5 +333,109 @@ describe('WsGateway ハートビート', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('WsGateway アクセスキー', () => {
+  const KEY = 'correct-horse-battery-staple'
+
+  function setupWithKey(handlers: GatewayHandlers) {
+    const state = new GrblState()
+    const server = new FakeServer()
+    const gateway = new WsGateway(
+      [{ server: server as unknown as WebSocketServer, accessKey: KEY }],
+      state,
+      handlers,
+      { pushIntervalMs: 0 },
+    )
+    gateway.start()
+    return { state, server, gateway }
+  }
+
+  it.each([
+    ['キー無し', '/'],
+    ['キー違い', '/?key=wrong-key-wrong-key'],
+    ['前方一致だけ', `/?key=${KEY.slice(0, -1)}`],
+  ])('%s の接続は hello も状態も送らずに 4401 で閉じ、操作も届かない', (_label, url) => {
+    const handlers = makeHandlers()
+    const { server, state, gateway } = setupWithKey(handlers)
+    const socket = new FakeSocket()
+    server.connect(socket, url)
+
+    expect(socket.closeCode).toBe(WS_CLOSE_UNAUTHORIZED)
+    expect(socket.sent).toEqual([])
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(state.getControlHolder()).toBeNull()
+    gateway.stop()
+  })
+
+  it('キーが一致する接続は通常どおり受理され、制御権を取得できる', () => {
+    const handlers = makeHandlers()
+    const { server, state, gateway } = setupWithKey(handlers)
+    const socket = new FakeSocket()
+    server.connect(socket, `/?key=${encodeURIComponent(KEY)}`)
+
+    expect(socket.closeCode).toBeUndefined()
+    socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(state.getControlHolder()).toBe(socket.clientId())
+    gateway.stop()
+  })
+})
+
+describe('WsGateway 入口の分離(tailnet 内専用 + 公開)', () => {
+  const KEY = 'correct-horse-battery-staple'
+
+  function setupTwoEntrances(handlers: GatewayHandlers) {
+    const state = new GrblState()
+    const privateServer = new FakeServer()
+    const publicServer = new FakeServer()
+    const gateway = new WsGateway(
+      [
+        { server: privateServer as unknown as WebSocketServer },
+        { server: publicServer as unknown as WebSocketServer, accessKey: KEY },
+      ],
+      state,
+      handlers,
+      { pushIntervalMs: 0 },
+    )
+    gateway.start()
+    return { state, privateServer, publicServer, gateway }
+  }
+
+  it('内部用入口はキー無しで受理し、公開用入口はキー無しを拒否する', () => {
+    const { privateServer, publicServer, gateway } = setupTwoEntrances(makeHandlers())
+    const inside = new FakeSocket()
+    const outsider = new FakeSocket()
+    privateServer.connect(inside, '/')
+    publicServer.connect(outsider, '/')
+
+    expect(inside.closeCode).toBeUndefined()
+    expect(inside.clientId()).toMatch(/^c-\d+$/)
+    expect(outsider.closeCode).toBe(WS_CLOSE_UNAUTHORIZED)
+    gateway.stop()
+  })
+
+  it('入口が違っても制御権は 1 つ: 内部の保持中は公開側から奪えず、状態は両方へ push される', () => {
+    const handlers = makeHandlers()
+    const { privateServer, publicServer, state, gateway } = setupTwoEntrances(handlers)
+    const inside = new FakeSocket()
+    const outsider = new FakeSocket()
+    privateServer.connect(inside, '/')
+    publicServer.connect(outsider, `/?key=${KEY}`)
+
+    inside.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    outsider.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    expect(state.getControlHolder()).toBe(inside.clientId())
+    expect(inside.clientId()).not.toBe(outsider.clientId())
+    expect(outsider.latestState()).toMatchObject({ payload: { control: { holderId: inside.clientId() } } })
+
+    outsider.clientSend({ channel: 'dispatch', payload: { type: 'home' } })
+    expect(handlers.home).not.toHaveBeenCalled()
+
+    inside.clientSend({ channel: 'dispatch', payload: { type: 'release-control' } })
+    outsider.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+    outsider.clientSend({ channel: 'dispatch', payload: { type: 'home' } })
+    expect(handlers.home).toHaveBeenCalledTimes(1)
+    gateway.stop()
   })
 })
