@@ -45,12 +45,16 @@ export function useControl() {
     () => linkConnected.value && myClientId.value !== null && myClientId.value === holderId.value,
   )
   const controlAvailable = computed(() => holderId.value === null)
+  // 機械操作の UI を有効にしてよいか。各コンポーネントはこれだけを見る(判定を散らさない)。
+  // Electron は常に true。リモートは「サーバと繋がっていて、かつ自分が制御権を持つ」ときだけ true。
+  const canOperate = computed(() => !isRemote.value || iAmController.value)
 
   return {
     isRemote,
     linkConnected,
     iAmController,
     controlAvailable,
+    canOperate,
     holderId,
     acquire: () => ipc.acquireControl(),
     release: () => ipc.releaseControl(),

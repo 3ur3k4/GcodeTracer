@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
+import { useControl } from '@/composables/useControl'
 import { BASE_PX_PER_MM, useDisplayCalibration } from '@/composables/useDisplayCalibration'
 import { RefreshCw, X } from '@lucide/vue'
 import type { PortInfo } from '@shared/ipcContract'
@@ -11,6 +12,9 @@ defineEmits<{ close: [] }>()
 
 const store = useAppStore()
 const ipc = useIpc()
+// 接続・ポーリング・ジョブ・OSC の変更はすべてサーバへの操作。制御権が無ければ無効にする。
+// ポート一覧の更新と表示キャリブレーション(この端末だけの表示設定)は対象外。
+const { canOperate } = useControl()
 
 const BAUD_RATES = [9600, 19200, 38400, 57600, 115200, 230400]
 const POLL_INTERVALS = [10, 20, 50, 100, 200, 500, 1000]
@@ -135,14 +139,14 @@ onMounted(refreshPorts)
         <button
           class="connectButton"
           :class="{ disconnect: store.connection.connected }"
-          :disabled="!selectedPath && !store.connection.connected"
+          :disabled="!canOperate || (!selectedPath && !store.connection.connected)"
           @click="toggleConnection"
         >
           {{ store.connection.connected ? 'Disconnect' : 'Connect' }}
         </button>
         <div class="field">
           <span class="fieldLabel">Poll interval</span>
-          <AppSelect v-model="pollIntervalMs" :options="pollOptions" :disabled="!store.connection.connected" @update:model-value="applyPollInterval" />
+          <AppSelect v-model="pollIntervalMs" :options="pollOptions" :disabled="!canOperate || !store.connection.connected" @update:model-value="applyPollInterval" />
         </div>
       </section>
 
@@ -153,6 +157,7 @@ onMounted(refreshPorts)
           <button
             class="toggle"
             :class="{ on: store.jobSettings.returnToOriginOnComplete }"
+            :disabled="!canOperate"
             title="ジョブがエラーなく完了したら G90 G0 X0 Y0 Z0 でワーク原点へ戻ります"
             @click="toggleReturnToOrigin"
           >
@@ -192,15 +197,15 @@ onMounted(refreshPorts)
         <h3 class="columnTitle">OSC</h3>
         <label class="field">
           <span class="fieldLabel">IP address</span>
-          <input v-model="oscForm.ip" class="input" type="text" placeholder="127.0.0.1" @change="applyOsc" />
+          <input v-model="oscForm.ip" class="input" type="text" placeholder="127.0.0.1" :disabled="!canOperate" @change="applyOsc" />
         </label>
         <label class="field">
           <span class="fieldLabel">Port</span>
-          <input v-model.number="oscForm.port" class="input" type="text" inputmode="numeric" @change="applyOsc" />
+          <input v-model.number="oscForm.port" class="input" type="text" inputmode="numeric" :disabled="!canOperate" @change="applyOsc" />
         </label>
         <label class="toggleRow">
           <span class="fieldLabel">Enable</span>
-          <button class="toggle" :class="{ on: store.osc.enabled }" @click="toggleOscEnabled">
+          <button class="toggle" :class="{ on: store.osc.enabled }" :disabled="!canOperate" @click="toggleOscEnabled">
             <span class="toggleKnob" />
           </button>
         </label>
@@ -344,6 +349,9 @@ onMounted(refreshPorts)
 .toggle.on {
   background-color: var(--accent);
   justify-content: flex-end;
+}
+.toggle:disabled {
+  opacity: 0.5;
 }
 .toggleKnob {
   width: 16px;

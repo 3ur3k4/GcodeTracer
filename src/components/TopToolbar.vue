@@ -26,9 +26,9 @@ const ipc = useIpc()
 const control = useControl()
 // リモート(ブラウザ)運用かどうか。Electron では false。
 const isRemote = computed(() => control.isRemote.value)
-// リモートで制御権を持たない閲覧専用クライアントは機械操作を無効化する(サーバ側でも破棄されるが UI で明示)。
-// Electron は isRemote=false のため常に true。
-const canOperate = computed(() => !isRemote.value || control.iAmController.value)
+// リモートで制御権を持たない閲覧専用クライアント・サーバ未接続時は機械操作を無効化する
+// (サーバ側・wsClient 側でも破棄されるが UI で明示)。Electron では常に true。
+const canOperate = control.canOperate
 const fileInput = ref<HTMLInputElement | null>(null)
 
 // 実行可否はサーバのロード済みジョブ(job.loadedLines)で判定する。ローカルの表示用コピーではなく

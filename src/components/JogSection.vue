@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
+import { useControl } from '@/composables/useControl'
 import {
   ArrowDown,
   ArrowDownLeft,
@@ -19,6 +20,7 @@ import AppTooltip from '@/components/AppTooltip.vue'
 
 const store = useAppStore()
 const ipc = useIpc()
+const { canOperate } = useControl()
 
 const STEP_SIZES = [0.1, 1, 10, 100]
 const stepSize = ref(1)
@@ -39,7 +41,9 @@ function applyCustomStep(): void {
   }
 }
 
-const jogDisabled = computed(() => !store.connection.connected || store.grbl.machineState === 'Alarm')
+const jogDisabled = computed(
+  () => !canOperate.value || !store.connection.connected || store.grbl.machineState === 'Alarm',
+)
 
 function jog(x: number, y: number, z: number): void {
   if (jogDisabled.value) return
@@ -93,7 +97,7 @@ function jog(x: number, y: number, z: number): void {
 
     <div class="actionRow">
       <AppTooltip text="ワークゼロへ移動" sub="G0 X0 Y0">
-        <button class="actionButton" :disabled="!store.connection.connected" aria-label="ワークゼロへ移動" @click="ipc.gotoWorkZero()">
+        <button class="actionButton" :disabled="!canOperate || !store.connection.connected" aria-label="ワークゼロへ移動" @click="ipc.gotoWorkZero()">
           <Crosshair :size="20" :stroke-width="1.5" />
           <span class="actionLabel">Work Zero</span>
         </button>

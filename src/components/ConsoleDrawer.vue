@@ -2,6 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
+import { useControl } from '@/composables/useControl'
 import { ChevronDown, Send } from '@lucide/vue'
 import type { ConsoleLine } from '@shared/ipcContract'
 
@@ -10,6 +11,8 @@ const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
 const store = useAppStore()
 const ipc = useIpc()
+const { canOperate } = useControl()
+const sendDisabled = computed(() => !canOperate.value || !store.connection.connected)
 
 const isOpen = ref(props.modelValue)
 // 親（リサイザー操作）からの変更を反映
@@ -55,7 +58,7 @@ const filteredLines = computed(() => {
 
 function send(): void {
   const trimmed = command.value.trim()
-  if (!trimmed || !store.connection.connected) return
+  if (!trimmed || sendDisabled.value) return
   ipc.sendCommand(trimmed)
   if (history[0] !== trimmed) {
     history.unshift(trimmed)
@@ -130,10 +133,10 @@ watch(logEl, (el, _old, onCleanup) => {
           class="input"
           type="text"
           placeholder="Gコード / $コマンドを入力"
-          :disabled="!store.connection.connected"
+          :disabled="sendDisabled"
           @keydown="onKeyDown"
         />
-        <button class="sendButton" type="submit" :disabled="!store.connection.connected" aria-label="送信">
+        <button class="sendButton" type="submit" :disabled="sendDisabled" aria-label="送信">
           <Send :size="18" :stroke-width="1.75" />
         </button>
       </form>

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { useAppStore } from '@/stores/appStore'
+import { computed } from 'vue'
 import { useIpc } from '@/composables/useIpc'
+import { useControl } from '@/composables/useControl'
 
 const store = useAppStore()
 const ipc = useIpc()
+const { canOperate } = useControl()
+const zeroDisabled = computed(() => !canOperate.value || !store.connection.connected)
 
 function fmt(n: number): string {
   return n.toFixed(3)
@@ -37,10 +41,10 @@ function zeroAll(): void {
     </div>
 
     <div class="zeroRow">
-      <button class="zeroButton" :disabled="!store.connection.connected" @click="ipc.zero('X')">X=0</button>
-      <button class="zeroButton" :disabled="!store.connection.connected" @click="ipc.zero('Y')">Y=0</button>
-      <button class="zeroButton" :disabled="!store.connection.connected" @click="ipc.zero('Z')">Z=0</button>
-      <button class="zeroButton" :disabled="!store.connection.connected" @click="zeroAll">All</button>
+      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('X')">X=0</button>
+      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Y')">Y=0</button>
+      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Z')">Z=0</button>
+      <button class="zeroButton" :disabled="zeroDisabled" @click="zeroAll">All</button>
     </div>
   </div>
 </template>
