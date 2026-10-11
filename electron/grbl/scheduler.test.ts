@@ -69,14 +69,15 @@ describe('GrblScheduler character-counting', () => {
 
   it('sends realtime commands immediately, bypassing the queue', () => {
     const transport = new RecordingTransport()
-    const scheduler = new GrblScheduler(transport, { rxBufferSize: 1 })
+    const scheduler = new GrblScheduler(transport, { rxBufferSize: 10 })
 
-    scheduler.enqueue('a very long command that will not fit')
+    scheduler.enqueue('G0 X1') // 6 bytes, sent
+    scheduler.enqueue('G0 X2 Y2') // 9 bytes, waits for buffer space
     scheduler.cycleStartResume()
     scheduler.feedHold()
 
-    expect(transport.writes).toEqual(['~', '!'])
-    expect(scheduler.pendingCount).toBe(1) // the long command is still queued, unaffected
+    expect(transport.writes).toEqual(['G0 X1\n', '~', '!'])
+    expect(scheduler.pendingCount).toBe(2) // the queued command is still waiting, unaffected
   })
 
   it('clears in-flight bookkeeping on soft reset', () => {
@@ -121,6 +122,43 @@ describe('GrblScheduler character-counting', () => {
 
     expect(cleared).toBe(1)
     expect(scheduler.pendingCount).toBe(1) // the sent-but-unacked one remains
+  })
+
+  it('RXバッファに収まらない行は送らずに error として完了させ、キューを止めない', () => {
+    const transport = new RecordingTransport()
+    const rejected: string[] = []
+    const scheduler = new GrblScheduler(transport, {
+      rxBufferSize: 10,
+      onOversizeRejected: (command) => rejected.push(command),
+    })
+    const results: unknown[] = []
+
+    scheduler.enqueue('G0 X1') // 6 bytes, sent
+    scheduler.enqueue('G1 X1234567890', (r) => results.push(r)) // 15 bytes > 10
+    scheduler.enqueue('G0 X2')
+
+    // 先行行の ACK 前は破棄しない(FIFO の対応付けを保つ)
+    expect(transport.writes).toEqual(['G0 X1\n'])
+    expect(results).toEqual([])
+
+    scheduler.onAck({ ok: true })
+
+    expect(results).toEqual([{ ok: false, code: 11 }])
+    expect(rejected).toEqual(['G1 X1234567890'])
+    expect(transport.writes).toEqual(['G0 X1\n', 'G0 X2\n'])
+    expect(scheduler.pendingCount).toBe(1)
+  })
+
+  it('キューが空なら長すぎる行は即座に error として完了する', () => {
+    const transport = new RecordingTransport()
+    const scheduler = new GrblScheduler(transport, { rxBufferSize: 10 })
+    const results: unknown[] = []
+
+    scheduler.enqueue('X'.repeat(20), (r) => results.push(r))
+
+    expect(results).toEqual([{ ok: false, code: 11 }])
+    expect(transport.writes).toEqual([])
+    expect(scheduler.pendingCount).toBe(0)
   })
 })
 

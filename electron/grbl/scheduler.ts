@@ -21,7 +21,15 @@ export interface SchedulerOptions {
   rxBufferSize?: number
   /** ステータスポーリングの基本間隔(ms) */
   pollIntervalMs?: number
+  /** RXバッファに収まらず送信せずに破棄した行の通知(表示用) */
+  onOversizeRejected?: (command: string) => void
 }
+
+/**
+ * RXバッファに収まらない行へ返す擬似エラーコード。GRBL 自身が長すぎる行に返す
+ * error:11(1行あたりの最大文字数超過)と同じ扱いにする。
+ */
+export const OVERSIZE_ERROR_CODE = 11
 
 export type AckResult = { ok: true } | { ok: false; code: number }
 
@@ -36,6 +44,7 @@ export class GrblScheduler {
   private readonly transport: Transport
   private readonly rxBufferSize: number
   private pollIntervalMs: number
+  private readonly onOversizeRejected?: (command: string) => void
 
   private queue: QueuedCommand[] = []
   private inFlight: QueuedCommand[] = []
@@ -48,6 +57,7 @@ export class GrblScheduler {
     this.transport = transport
     this.rxBufferSize = options.rxBufferSize ?? 127
     this.pollIntervalMs = options.pollIntervalMs ?? 250
+    this.onOversizeRejected = options.onOversizeRejected
   }
 
   /**
@@ -89,7 +99,19 @@ export class GrblScheduler {
   }
 
   private pump(): void {
-    while (this.queue.length > 0 && this.bufferUsed + this.queue[0].byteLength <= this.rxBufferSize) {
+    while (this.queue.length > 0) {
+      const head = this.queue[0]
+      if (head.byteLength > this.rxBufferSize) {
+        // バッファが空になっても収まらない行は、待ち続けるとキュー全体が永久に止まる。
+        // 送らずに error として完了させる。先行コマンドの ACK より先に完了させると FIFO の
+        // 対応付けが崩れるため、送信済みの行がすべて ACK されるまで待ってから破棄する。
+        if (this.inFlight.length > 0) break
+        this.queue.shift()
+        this.onOversizeRejected?.(head.command.trimEnd())
+        head.onComplete?.({ ok: false, code: OVERSIZE_ERROR_CODE })
+        continue
+      }
+      if (this.bufferUsed + head.byteLength > this.rxBufferSize) break
       const next = this.queue.shift()
       if (!next) break
       this.bufferUsed += next.byteLength

@@ -4,7 +4,8 @@
  */
 import { GrblState } from './grbl/state'
 import { GrblParser } from './grbl/parser'
-import { GrblScheduler } from './grbl/scheduler'
+import { GrblScheduler, OVERSIZE_ERROR_CODE } from './grbl/scheduler'
+import { formatErrorCode } from './grbl/errors'
 import { JobRunner } from './job/jobRunner'
 import { LoadedJob } from './job/loadedJob'
 import { OscBridge } from './osc/oscBridge'
@@ -95,7 +96,14 @@ export function createApp(deps: AppDeps): App {
       }
 
       const connParser = new GrblParser()
-      const connScheduler = new GrblScheduler(t)
+      const connScheduler = new GrblScheduler(t, {
+        onOversizeRejected: (command) =>
+          state.appendConsoleLine(
+            'info',
+            `error:${OVERSIZE_ERROR_CODE} ${formatErrorCode(OVERSIZE_ERROR_CODE)}(${command.length}文字の行を送信せず破棄: ${command.slice(0, 40)}…)`,
+            true,
+          ),
+      })
       transport = t
       parser = connParser
       scheduler = connScheduler

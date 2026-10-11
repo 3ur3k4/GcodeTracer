@@ -108,4 +108,18 @@ describe('JobRunner', () => {
     expect(job.currentLine).toBe(2)
     expect(job.totalLines).toBe(3)
   })
+
+  it('RXバッファに収まらない行で止まらず、エラー停止する', async () => {
+    const { transport, state, jobRunner } = setupHarness(127)
+    await transport.open()
+    transport.queueResponse('ok\r\n') // line1
+
+    jobRunner.start(['G0 X1', 'X'.repeat(200), 'G0 X3'])
+    await flushUntilDone(jobRunner)
+
+    expect(transport.writes).toEqual(['G0 X1\n'])
+    const job = state.getState().job
+    expect(job.running).toBe(false)
+    expect(job.currentLine).toBe(2)
+  })
 })
