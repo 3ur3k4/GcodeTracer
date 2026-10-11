@@ -38,8 +38,11 @@ export function useControl() {
   // リモート運用(ブラウザ)かどうか。境界実装の種別で決まり、接続状態には左右されない。
   const isRemote = computed(() => window.api.mode === 'remote')
   const holderId = computed(() => store.control.holderId)
+  // 切断中は「制御中」とみなさない。holderId は切断前の最後のスナップショットのまま残るが、
+  // その間の操作はサーバに届かない(wsClient が破棄する)ため、操作 UI は無効にしておく。
+  // Electron は onLink が常に true を返すので影響しない。
   const iAmController = computed(
-    () => myClientId.value !== null && myClientId.value === holderId.value,
+    () => linkConnected.value && myClientId.value !== null && myClientId.value === holderId.value,
   )
   const controlAvailable = computed(() => holderId.value === null)
 

@@ -37,7 +37,9 @@ export function createWsApi(url: string): GcodeTracerApi {
   const linkListeners = new Set<(connected: boolean) => void>()
   // requestId → 応答待ちの Promise。listPorts / jobLines が共有する。
   const pending = new Map<string, PendingRequest>()
-  // 未接続中に送ろうとしたフレームを貯め、open 時に flush する。
+  // 未接続中に出した読み取り専用の問い合わせ(listPorts / jobLines)を貯め、open 時に flush する。
+  // 機械操作(dispatch)はここに入れない: 再接続後にまとめて届くと、押した時点とは状況が変わった後で
+  // 機械が動く(切断中に連打したジョグが遅れて全部実行される等)。切断中の操作は破棄する。
   const outbox: string[] = []
   // 直近の状態スナップショット。遅れて購読した listener にも即座に届けるためキャッシュする。
   let lastState: AppState | null = null
@@ -107,8 +109,15 @@ export function createWsApi(url: string): GcodeTracerApi {
 
   function send(message: WsClientMessage): void {
     const frame = JSON.stringify(message)
-    if (socket && socket.readyState === WebSocket.OPEN) socket.send(frame)
-    else outbox.push(frame)
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(frame)
+      return
+    }
+    if (message.channel === 'dispatch') {
+      console.warn(`サーバ未接続のため操作を破棄しました: ${message.payload.type}`)
+      return
+    }
+    outbox.push(frame)
   }
 
   /** requestId 付きの単発問い合わせ。応答が来るまで(またはタイムアウトまで)待つ。 */
