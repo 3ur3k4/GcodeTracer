@@ -88,6 +88,10 @@ node dist-electron/server.js --host 0.0.0.0 --port 8080
     "ip": "127.0.0.1",
     "port": 9000,
     "enabled": false
+  },
+  "serial": {
+    "autoConnect": true,
+    "baudRate": 115200
   }
 }
 ```
@@ -99,8 +103,10 @@ node dist-electron/server.js --host 0.0.0.0 --port 8080
 | `publicPort` | 公開用の入口(Funnel の転送先)。指定するとこのポートでも待ち受け、ここからの接続にだけキーを要求する。`accessKey` 必須(§6.1) | なし |
 | `accessKey` | WebSocket 接続に必須とする合言葉(16 文字以上)。`publicPort` 指定時はその入口にだけ、未指定なら `port` に適用。未設定なら認証なし | なし |
 | `osc.ip` / `osc.port` / `osc.enabled` | OSC 送信設定の初期値 | `127.0.0.1` / `9000` / `false` |
+| `serial.autoConnect` | 起動時に Arduino を自動接続する | `true` |
+| `serial.baudRate` | 自動接続時のボーレート | `115200` |
 
-シリアルポート/ボーレートは起動時に自動接続せず、ブラウザ UI の接続欄から選択します。
+起動時に Arduino と判定できるシリアルポートがあれば、`serial.baudRate` で自動接続します(判定は USB Vendor ID: 純正 `2341`/`2a03`、互換ボードの CH340 `1a86`。manufacturer に "Arduino" を含むものも対象)。候補が複数あれば純正 → 互換、同順位はパス順で先頭を選び、起動ログに候補一覧を出します。見つからない・接続に失敗した場合はログを出すだけでサーバは起動し続けるので、ブラウザ UI の接続欄から手動で接続してください。自動接続を止めるには `"serial": { "autoConnect": false }` を指定します。起動後に挿したボードは自動接続されません。
 
 ---
 

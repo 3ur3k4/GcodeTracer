@@ -15,7 +15,9 @@ import { WebSocketServer } from 'ws'
 import { createApp } from './app'
 import { WsGateway } from './ipc/wsGateway'
 import { SerialTransport } from './serial/transport'
+import { findArduinoPorts } from './serial/autoConnect'
 import type { GrblState } from './grbl/state'
+import type { GatewayHandlers } from './ipc/dispatcher'
 import { defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
 import { createFileSettingsStore } from './settings/settingsStore'
 
@@ -57,6 +59,7 @@ async function main(): Promise<void> {
   // 入口ごとに HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバを立てる。
   // port は tailnet/LAN 内専用、publicPort(任意)は Funnel 等の公開用でアクセスキー必須(設計書 §8)。
   let stateRef: GrblState | null = null
+  let handlersRef: GatewayHandlers | null = null
   const createListener = () => {
     const httpServer = http.createServer((req, res) => handleHttpRequest(req, res, stateRef))
     return { httpServer, wss: new WebSocketServer({ server: httpServer }) }
@@ -68,6 +71,7 @@ async function main(): Promise<void> {
   const app = createApp({
     createGateway: (state, handlers) => {
       stateRef = state
+      handlersRef = handlers
       // 設定ファイルの OSC 既定値を初期状態へ反映する(接続クライアントより前に適用)。
       state.setOscSettings(config.osc)
       const entrances = publicListener
@@ -97,6 +101,10 @@ async function main(): Promise<void> {
   })
   publicListener?.httpServer.listen(config.publicPort, config.host)
 
+  if (config.serial.autoConnect && handlersRef && stateRef) {
+    void autoConnect(handlersRef, stateRef, config.serial.baudRate)
+  }
+
   const shutdown = (signal: string): void => {
     console.log(`\n${signal} を受信しました。停止します...`)
     for (const { wss, httpServer } of listeners) {
@@ -107,6 +115,34 @@ async function main(): Promise<void> {
   }
   process.on('SIGINT', () => shutdown('SIGINT'))
   process.on('SIGTERM', () => shutdown('SIGTERM'))
+}
+
+/**
+ * 起動時に Arduino と判定できるポートがあれば接続する。接続はブラウザからの操作と同じ handlers.connect を通す
+ * (シリアルへ触る第2経路を作らない)。見つからない・失敗した場合はログのみで、サーバは起動したまま。
+ */
+async function autoConnect(handlers: GatewayHandlers, state: GrblState, baudRate: number): Promise<void> {
+  let candidates
+  try {
+    candidates = findArduinoPorts(await handlers.listPorts())
+  } catch (err) {
+    console.error(`  自動接続: ポート一覧の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
+    return
+  }
+  const target = candidates[0]
+  if (!target) {
+    console.log('  自動接続: Arduino が見つかりませんでした(ブラウザ UI から接続してください)')
+    return
+  }
+  if (candidates.length > 1) {
+    console.log(`  自動接続: 候補が複数あります(${candidates.map((p) => p.path).join(', ')})。先頭を使います`)
+  }
+  await handlers.connect(target.path, baudRate)
+  if (state.getState().connection.connected) {
+    console.log(`  自動接続: ${target.path} @ ${baudRate} に接続しました`)
+  } else {
+    console.error(`  自動接続: ${target.path} への接続に失敗しました`)
+  }
 }
 
 function handleHttpRequest(

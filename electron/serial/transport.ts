@@ -22,7 +22,7 @@ export class SerialTransport implements Transport {
 
   async list(): Promise<PortInfo[]> {
     const ports = await SerialPort.list()
-    return ports.map((p) => ({ path: p.path, manufacturer: p.manufacturer }))
+    return ports.map((p) => ({ path: p.path, manufacturer: p.manufacturer, vendorId: p.vendorId?.toLowerCase() }))
   }
 
   open(path: string, baudRate: number): Promise<void> {

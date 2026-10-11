@@ -39,7 +39,12 @@ describe('parseCliArgs', () => {
 describe('loadServerConfig', () => {
   it('ファイルが無ければ全て既定値', () => {
     const cfg = loadServerConfig({ configPath: '/nonexistent/does-not-exist.json', listPorts: false })
-    expect(cfg).toEqual({ host: '0.0.0.0', port: 8080, osc: { ip: '127.0.0.1', port: 9000, enabled: false } })
+    expect(cfg).toEqual({
+      host: '0.0.0.0',
+      port: 8080,
+      osc: { ip: '127.0.0.1', port: 9000, enabled: false },
+      serial: { autoConnect: true, baudRate: 115200 },
+    })
   })
 
   it('ファイルの値を読み、既定を上書きする(osc は部分指定でも他は既定)', () => {

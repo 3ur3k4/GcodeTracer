@@ -57,6 +57,8 @@ export type RendererToMainMessage = z.infer<typeof rendererToMainMessageSchema>
 export const portInfoSchema = z.object({
   path: z.string(),
   manufacturer: z.string().optional(),
+  // USB Vendor ID(16進小文字, 例 '2341')。サーバ起動時の Arduino 自動接続の判定に使う。
+  vendorId: z.string().optional(),
 })
 export type PortInfo = z.infer<typeof portInfoSchema>
 

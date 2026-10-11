@@ -26,6 +26,13 @@ export const serverConfigSchema = z
         enabled: z.boolean().default(false),
       })
       .default({ ip: '127.0.0.1', port: 9000, enabled: false }),
+    // 起動時のシリアル自動接続。autoConnect が有効なら、Arduino と判定できるポートへ baudRate で接続する。
+    serial: z
+      .object({
+        autoConnect: z.boolean().default(true),
+        baudRate: z.number().int().positive().default(115200),
+      })
+      .default({ autoConnect: true, baudRate: 115200 }),
   })
   .refine((c) => c.publicPort === undefined || c.accessKey !== undefined, {
     message: 'publicPort を使うには accessKey が必要です(キー無しの公開入口は作れません)',
