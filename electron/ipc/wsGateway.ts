@@ -12,6 +12,9 @@
  * 制御権ポリシー(設計書 §8):
  * - 接続ごとに clientId を割り当て、hello で通知する。制御権を持つ 1 クライアントのみ操作でき、他は閲覧専用。
  * - 制御権は state.ts が単一管理する(holderId)。取得は先着優先(奥取不可)、解放/切断で null に戻す。
+ * - 切断の検知は close イベントだけに頼らない。回線断・電波不良では TCP が half-open のまま残り close が
+ *   届かず、消えたクライアントが制御権を握り続ける。そこで ping/pong のハートビートを打ち、
+ *   1 周期のあいだ pong(または任意のフレーム)が返らないソケットは切断扱いにして制御権を解放する。
  */
 import type { WebSocket, WebSocketServer } from 'ws'
 import {
@@ -25,6 +28,15 @@ import { dispatchRendererMessage, type Gateway, type GatewayHandlers } from './d
 import { StatePushThrottle } from './statePush'
 
 const DEFAULT_PUSH_INTERVAL_MS = 100
+// 応答が無いと判定するまでの周期。無応答ソケットは 1〜2 周期(5〜10 秒)で切断扱いになる。
+const DEFAULT_HEARTBEAT_INTERVAL_MS = 5000
+
+export interface WsGatewayOptions {
+  /** 状態 push の throttle 周期。 */
+  pushIntervalMs?: number
+  /** ハートビート(ping)の周期。 */
+  heartbeatIntervalMs?: number
+}
 
 export class WsGateway implements Gateway {
   private readonly wss: WebSocketServer
@@ -34,6 +46,10 @@ export class WsGateway implements Gateway {
   // socket → clientId。制御権照合と切断時の自動解放に使う。
   private readonly clients = new Map<WebSocket, string>()
   private clientCounter = 0
+  // 直前の ping に対してまだ何も返してこないソケット。次の周期でも残っていれば切断扱いにする。
+  private readonly awaitingPong = new Set<WebSocket>()
+  private readonly heartbeatIntervalMs: number
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null
 
   private unsubscribeState: (() => void) | null = null
 
@@ -41,11 +57,13 @@ export class WsGateway implements Gateway {
     wss: WebSocketServer,
     state: GrblState,
     handlers: GatewayHandlers,
-    pushIntervalMs = DEFAULT_PUSH_INTERVAL_MS,
+    options: WsGatewayOptions = {},
   ) {
+    const pushIntervalMs = options.pushIntervalMs ?? DEFAULT_PUSH_INTERVAL_MS
     this.wss = wss
     this.state = state
     this.handlers = handlers
+    this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS
     this.push = new StatePushThrottle(pushIntervalMs, (s) =>
       this.broadcast({ channel: 'stateChanged', payload: s }),
     )
@@ -54,21 +72,44 @@ export class WsGateway implements Gateway {
   start(): void {
     this.wss.on('connection', this.onConnection)
     this.unsubscribeState = this.state.onChange((state) => this.push.schedule(state))
+    this.heartbeatTimer = setInterval(() => this.heartbeat(), this.heartbeatIntervalMs)
   }
 
   stop(): void {
+    if (this.heartbeatTimer) clearInterval(this.heartbeatTimer)
+    this.heartbeatTimer = null
     this.wss.off('connection', this.onConnection)
     this.unsubscribeState?.()
     this.unsubscribeState = null
     this.push.stop()
     for (const socket of this.clients.keys()) socket.close()
     this.clients.clear()
+    this.awaitingPong.clear()
+  }
+
+  /** 前周期の ping に無応答のソケットを切断扱いにし、残りへ次の ping を打つ。 */
+  private heartbeat(): void {
+    for (const socket of [...this.clients.keys()]) {
+      if (this.awaitingPong.has(socket)) {
+        // terminate は close を待たずに破棄する(half-open では close ハンドシェイクも届かない)。
+        // close イベントの到着時期に依存せず、ここで直ちに制御権を解放する。
+        socket.terminate()
+        this.onDisconnect(socket)
+        continue
+      }
+      this.awaitingPong.add(socket)
+      socket.ping()
+    }
   }
 
   private onConnection = (socket: WebSocket): void => {
     const clientId = `c-${++this.clientCounter}`
     this.clients.set(socket, clientId)
-    socket.on('message', (data: unknown) => this.onMessage(socket, data))
+    socket.on('message', (data: unknown) => {
+      this.awaitingPong.delete(socket)
+      this.onMessage(socket, data)
+    })
+    socket.on('pong', () => this.awaitingPong.delete(socket))
     socket.on('close', () => this.onDisconnect(socket))
     socket.on('error', () => this.onDisconnect(socket))
     // 接続直後に clientId(hello)と現在のスナップショットを送る。
@@ -79,6 +120,7 @@ export class WsGateway implements Gateway {
   private onDisconnect(socket: WebSocket): void {
     const clientId = this.clients.get(socket)
     this.clients.delete(socket)
+    this.awaitingPong.delete(socket)
     // 制御クライアントが切断されたら制御権を解放する(設計書 §8: ジョブは継続、自動 Feed Hold はしない)。
     if (clientId !== undefined && this.state.getControlHolder() === clientId) {
       this.state.setControlHolder(null)

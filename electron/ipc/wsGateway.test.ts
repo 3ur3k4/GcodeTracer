@@ -33,6 +33,19 @@ class FakeSocket {
     this.emit('close', undefined)
   }
 
+  pings = 0
+  terminated = false
+
+  ping(): void {
+    this.pings++
+  }
+
+  /** half-open の再現: 実際の ws と違い close イベントは発火させない(届かない回線断を模す)。 */
+  terminate(): void {
+    this.terminated = true
+    this.readyState = 3
+  }
+
   emit(event: string, arg: unknown): void {
     for (const cb of this.listeners.get(event) ?? []) cb(arg)
   }
@@ -105,7 +118,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
 function setup(handlers: GatewayHandlers, pushIntervalMs = 0) {
   const state = new GrblState()
   const server = new FakeServer()
-  const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, pushIntervalMs)
+  const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, { pushIntervalMs })
   gateway.start()
   const connect = (socket: FakeSocket) => server.connect(socket as unknown as WebSocket & FakeSocket)
   return { state, server, gateway, connect }
@@ -250,5 +263,72 @@ describe('WsGateway 制御権ポリシー', () => {
 
     socket.close()
     expect(state.getControlHolder()).toBeNull()
+  })
+})
+
+describe('WsGateway ハートビート', () => {
+  function setupWithHeartbeat(handlers: GatewayHandlers, heartbeatIntervalMs: number) {
+    const state = new GrblState()
+    const server = new FakeServer()
+    const gateway = new WsGateway(server as unknown as WebSocketServer, state, handlers, {
+      pushIntervalMs: 0,
+      heartbeatIntervalMs,
+    })
+    gateway.start()
+    const connect = (socket: FakeSocket) => server.connect(socket as unknown as WebSocket & FakeSocket)
+    return { state, gateway, connect }
+  }
+
+  it('pong が返らない制御クライアントは切断扱いになり、close が届かなくても制御権が解放される', () => {
+    vi.useFakeTimers()
+    try {
+      const { connect, state, gateway } = setupWithHeartbeat(makeHandlers(), 1000)
+      const socket = new FakeSocket()
+      connect(socket)
+      socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+
+      vi.advanceTimersByTime(1000)
+      expect(socket.pings).toBe(1)
+      expect(state.getControlHolder()).toBe(socket.clientId())
+
+      // pong 無しのまま次の周期 → 切断扱い。
+      vi.advanceTimersByTime(1000)
+      expect(socket.terminated).toBe(true)
+      expect(state.getControlHolder()).toBeNull()
+
+      // 解放後は別クライアント(再接続した本人を含む)が取得できる。
+      const next = new FakeSocket()
+      connect(next)
+      next.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+      expect(state.getControlHolder()).toBe(next.clientId())
+      gateway.stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('pong(または任意のフレーム)を返すクライアントは維持される', () => {
+    vi.useFakeTimers()
+    try {
+      const { connect, state, gateway } = setupWithHeartbeat(makeHandlers(), 1000)
+      const ponger = new FakeSocket()
+      const talker = new FakeSocket()
+      connect(ponger)
+      connect(talker)
+      ponger.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
+
+      for (let i = 0; i < 5; i++) {
+        vi.advanceTimersByTime(1000)
+        ponger.emit('pong', undefined)
+        talker.clientSend({ channel: 'jobLines', requestId: `r-${i}` })
+      }
+
+      expect(ponger.terminated).toBe(false)
+      expect(talker.terminated).toBe(false)
+      expect(state.getControlHolder()).toBe(ponger.clientId())
+      gateway.stop()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

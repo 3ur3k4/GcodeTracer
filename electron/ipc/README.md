@@ -21,6 +21,7 @@
   - 制御権ポリシー(設計書 §8): 接続ごとに `clientId` を割当て `hello` で通知。制御権を持つ 1 クライアントのみ機械操作でき、
     他は閲覧専用(dispatch を破棄)。`acquire-control`/`release-control` は接続スコープのため Gateway が処理し、
     保持者は `state.ts` が単一管理(`setControlHolder`)。取得は先着優先、解放/切断で null に戻す(切断時ジョブは継続)。
+    切断は close だけでなく ping/pong ハートビート(5 秒周期)でも検知する。回線断で half-open になったソケットが制御権を握り続けないよう、1 周期無応答なら terminate して解放する。
     Electron(`gateway.ts`)は単一クライアントに `LOCAL_CONTROL_ID` を自動付与し、常に操作可能。
 
 ## やってはいけないこと(不変条件)
