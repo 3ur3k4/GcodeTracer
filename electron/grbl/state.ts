@@ -51,6 +51,11 @@ export class GrblState {
     this.notify()
   }
 
+  setJobSettings(patch: Partial<AppState['jobSettings']>): void {
+    this.state.jobSettings = { ...this.state.jobSettings, ...patch }
+    this.notify()
+  }
+
   /** 制御権を保持するクライアント(設計書 §8)。null で解放。単一保持者はここ。 */
   setControlHolder(holderId: string | null): void {
     if (this.state.control.holderId === holderId) return

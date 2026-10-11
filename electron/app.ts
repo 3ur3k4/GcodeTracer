@@ -10,6 +10,7 @@ import { LoadedJob } from './job/loadedJob'
 import { OscBridge } from './osc/oscBridge'
 import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
+import type { SettingsStore } from './settings/settingsStore'
 
 
 export interface AppDeps {
@@ -20,6 +21,8 @@ export interface AppDeps {
   // Electron 固有の処理は注入する。app.ts 自体は electron に依存しない(ヘッドレス server.ts でも流用可能にするため)。
   // Electron 版は shell.showItemInFolder を、リモート版は no-op を渡す(設計書 §6)。
   revealFile: (filePath: string) => void
+  // 永続設定の保存先。保存先パスはエントリポイント(main.ts / server.ts)が決める。
+  settingsStore: SettingsStore
 }
 
 export interface App {
@@ -28,6 +31,8 @@ export interface App {
 
 export function createApp(deps: AppDeps): App {
   const state = new GrblState()
+  // 保存済みの設定を、クライアントへ最初の状態を push する前に反映する。
+  state.setJobSettings(deps.settingsStore.load().jobSettings)
   const oscBridge = new OscBridge(state)
   oscBridge.start()
   // ロード済みジョブは接続のライフサイクルから独立している(切断・再接続で失われない / 設計書 §14.7)。
@@ -37,6 +42,20 @@ export function createApp(deps: AppDeps): App {
   let parser: GrblParser | null = null
   let scheduler: GrblScheduler | null = null
   let jobRunner: JobRunner | null = null
+
+  /** ワーク原点(X0 Y0 Z0)への早送り。手動の「原点へ戻る」とジョブ完走時の自動復帰で共有する。 */
+  function enqueueGotoWorkZero(): void {
+    if (!scheduler) return
+    state.appendConsoleLine('tx', 'G90 G0 X0 Y0 Z0')
+    scheduler.enqueue('G90 G0 X0 Y0 Z0')
+  }
+
+  /** ジョブ完走時の自動動作(設定で切り替え)。 */
+  function onJobComplete(): void {
+    if (!state.getState().jobSettings.returnToOriginOnComplete) return
+    state.appendConsoleLine('info', 'ジョブ完了: 原点へ戻ります')
+    enqueueGotoWorkZero()
+  }
 
   function teardownConnection(): void {
     scheduler?.stopPolling()
@@ -80,7 +99,7 @@ export function createApp(deps: AppDeps): App {
       transport = t
       parser = connParser
       scheduler = connScheduler
-      jobRunner = new JobRunner(connScheduler, state)
+      jobRunner = new JobRunner(connScheduler, state, onJobComplete)
 
       t.onData((chunk) => {
         // 切断後に遅れて届いたデータは捨てる(この接続のパーサが現役でなければ何もしない)。
@@ -137,9 +156,7 @@ export function createApp(deps: AppDeps): App {
     },
 
     gotoWorkZero() {
-      if (!scheduler) return
-      state.appendConsoleLine('tx', 'G90 G0 X0 Y0 Z0')
-      scheduler.enqueue('G90 G0 X0 Y0 Z0')
+      enqueueGotoWorkZero()
     },
 
     home() {
@@ -214,6 +231,11 @@ export function createApp(deps: AppDeps): App {
 
     updateOscSettings(ip, port, enabled) {
       state.setOscSettings({ ip, port, enabled })
+    },
+
+    updateJobSettings(returnToOriginOnComplete) {
+      state.setJobSettings({ returnToOriginOnComplete })
+      deps.settingsStore.save({ jobSettings: state.getState().jobSettings })
     },
 
     revealFile(filePath) {

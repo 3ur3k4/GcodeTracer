@@ -29,7 +29,7 @@ The core constraint driving this codebase: **GRBL protocol knowledge and machine
 - **IPC boundary**: only `electron/ipc/gateway.ts` (`IpcGateway`) touches `ipcMain`/sends to the renderer. Renderer→Main messages are validated against the zod schema in `shared/ipcContract.ts` before being dispatched to handlers; Main→Renderer state is pushed on a single throttled channel (`IPC_CHANNELS.stateChanged`), never as separate per-feature events.
 - **Renderer**: Vue components never parse serial data or hold their own copy of machine state. They read from the single Pinia store (populated via `useIpc().onState`) and dispatch user actions via `useIpc()` (`src/composables/useIpc.ts`), which wraps `window.api` (exposed by `electron/preload.ts`).
 
-Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `osc/`) has a `README.md` stating its responsibility and invariants — read the relevant one before editing that directory.
+Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `osc/`, `settings/`) has a `README.md` stating its responsibility and invariants — read the relevant one before editing that directory.
 
 ### Module responsibilities (Main process)
 
@@ -42,6 +42,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 - `electron/job/loadedJob.ts` — the single owner of the G-code body to run. Jobs are registered (`load-file`) and started (`start`) as separate actions; `start` carries no lines. Outlives the serial connection and job completion, so a client that never loaded the file (a pendant, a second browser) can start/resume it. The lines are never put in `AppState` — only `job.fileName`/`job.loadedLines` are pushed, and the body is fetched on demand via `getJobLines()`. `app.ts` rejects `load-file`/`clear-file` while a job is running (a swap would move the resume point).
 - `electron/ipc/gateway.ts` — see IPC boundary above.
 - `electron/osc/oscBridge.ts` — subscribes to `state.ts` changes, sends WPos over OSC. Dedupes against the last-sent value; fires independently of renderer draw rate, never on a render-synced timer.
+- `electron/settings/settingsStore.ts` — reads/writes the persisted settings JSON (currently `jobSettings`). Holds no state itself: `app.ts` loads it into `GrblState` at startup and saves on change. The file path is injected by the entry point (`main.ts`: `userData/settings.json`, `server.ts`: `$XDG_CONFIG_HOME/gcode-tracer/settings.json`). Settings that change Main behavior go here; renderer-only display settings stay in `localStorage` (see below).
 - `electron/app.ts` — composition root. Wires all the above together via dependency injection (`createApp({ win, createTransport })`); this indirection exists specifically so tests/main.ts can inject `MockTransport` instead of the real one. `electron/main.ts` only creates the `BrowserWindow` and calls `createApp`.
 
 ### Shared contract

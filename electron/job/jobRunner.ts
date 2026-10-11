@@ -11,6 +11,8 @@ import type { GrblState } from '../grbl/state'
 export class JobRunner {
   private readonly scheduler: GrblScheduler
   private readonly state: GrblState
+  // エラーなく最終行まで完了したときだけ呼ばれる(cancel・エラー停止では呼ばない)。
+  private readonly onComplete: () => void
 
   // ロード済みジョブ(job/loadedJob.ts)から借りた参照。ここでは読み取りのみ行う。
   private lines: readonly string[] = []
@@ -20,9 +22,10 @@ export class JobRunner {
   private running = false
   private paused = false
 
-  constructor(scheduler: GrblScheduler, state: GrblState) {
+  constructor(scheduler: GrblScheduler, state: GrblState, onComplete: () => void = () => {}) {
     this.scheduler = scheduler
     this.state = state
+    this.onComplete = onComplete
   }
 
   isRunning(): boolean {
@@ -102,6 +105,7 @@ export class JobRunner {
     if (this.completedCount >= this.lines.length) {
       this.running = false
       this.state.setJobProgress({ running: false, paused: false })
+      this.onComplete()
       return
     }
   }

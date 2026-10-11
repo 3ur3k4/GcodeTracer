@@ -41,6 +41,8 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
     port: z.number().int().min(1).max(65535),
     enabled: z.boolean(),
   }),
+  // ジョブ完走時の自動動作の設定。機械操作を伴うため Main(state.ts)が単一保持する。
+  z.object({ type: z.literal('update-job-settings'), returnToOriginOnComplete: z.boolean() }),
   z.object({ type: z.literal('reveal-file'), filePath: z.string().min(1) }),
   // 制御権の明示的な取得/解放(リモート運用の同時接続ポリシー / 設計書 §8)。
   // 接続スコープの操作のため、GatewayHandlers ではなく各 Gateway が接続情報付きで処理する。
@@ -125,6 +127,11 @@ export const appStateSchema = z.object({
     port: z.number(),
     enabled: z.boolean(),
   }),
+  // ジョブ完走時の自動動作。true のとき、エラーなく最終行まで完了したらワーク原点(X0 Y0 Z0)へ戻る。
+  // 中断(cancel)・エラー停止では戻らない。
+  jobSettings: z.object({
+    returnToOriginOnComplete: z.boolean(),
+  }),
   console: z.object({
     lines: z.array(consoleLineSchema),
     hasError: z.boolean(),
@@ -149,6 +156,7 @@ export const initialAppState: AppState = {
   },
   job: { running: false, paused: false, currentLine: 0, sentLine: 0, totalLines: 0, fileName: null, loadedLines: 0 },
   osc: { ip: '127.0.0.1', port: 9000, enabled: false },
+  jobSettings: { returnToOriginOnComplete: false },
   console: { lines: [], hasError: false },
   control: { holderId: null },
 }

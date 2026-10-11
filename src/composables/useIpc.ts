@@ -73,6 +73,9 @@ export function useIpc() {
     updateOscSettings(ip: string, port: number, enabled: boolean): void {
       dispatch({ type: 'update-osc-settings', ip, port, enabled })
     },
+    updateJobSettings(returnToOriginOnComplete: boolean): void {
+      dispatch({ type: 'update-job-settings', returnToOriginOnComplete })
+    },
     revealFile(filePath: string): void {
       dispatch({ type: 'reveal-file', filePath })
     },

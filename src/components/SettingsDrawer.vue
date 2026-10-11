@@ -89,6 +89,10 @@ function toggleOscEnabled(): void {
   ipc.updateOscSettings(oscForm.ip, oscForm.port, !store.osc.enabled)
 }
 
+function toggleReturnToOrigin(): void {
+  ipc.updateJobSettings(!store.jobSettings.returnToOriginOnComplete)
+}
+
 // --- Display calibration ---
 const CAL_REF_MM = 50
 const { calibrationFactor, lastMeasuredMm: measuredMm, save: saveCalibration, reset: resetCalibration } = useDisplayCalibration()
@@ -140,6 +144,21 @@ onMounted(refreshPorts)
           <span class="fieldLabel">Poll interval</span>
           <AppSelect v-model="pollIntervalMs" :options="pollOptions" :disabled="!store.connection.connected" @update:model-value="applyPollInterval" />
         </div>
+      </section>
+
+      <section class="column">
+        <h3 class="columnTitle">Job</h3>
+        <label class="toggleRow">
+          <span class="fieldLabel">完了時に原点へ戻る</span>
+          <button
+            class="toggle"
+            :class="{ on: store.jobSettings.returnToOriginOnComplete }"
+            title="ジョブがエラーなく完了したら G90 G0 X0 Y0 Z0 でワーク原点へ戻ります"
+            @click="toggleReturnToOrigin"
+          >
+            <span class="toggleKnob" />
+          </button>
+        </label>
       </section>
 
       <section class="column">

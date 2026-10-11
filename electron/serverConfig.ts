@@ -54,10 +54,22 @@ function requireValue(argv: string[], index: number, flag: string): string {
   return value
 }
 
+function configDir(): string {
+  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
+  return path.join(base, 'gcode-tracer')
+}
+
 /** XDG 準拠の既定設定パス: $XDG_CONFIG_HOME/gcode-tracer/config.json(未設定なら ~/.config)。 */
 export function defaultConfigPath(): string {
-  const base = process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
-  return path.join(base, 'gcode-tracer', 'config.json')
+  return path.join(configDir(), 'config.json')
+}
+
+/**
+ * UI から変更された永続設定(settings/settingsStore.ts)の保存先。config.json と同じディレクトリの別ファイル。
+ * config.json は人が編集するファイルのため、アプリからは書き換えない。
+ */
+export function defaultSettingsPath(): string {
+  return path.join(configDir(), 'settings.json')
 }
 
 /**

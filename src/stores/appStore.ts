@@ -1,6 +1,6 @@
 /**
  * Mainからpushされた状態を保持する唯一のPiniaストア。
- * コンポーネントは必要なスライス(connection/grbl/job/osc/console)だけを参照することで、
+ * コンポーネントは必要なスライス(connection/grbl/job/osc/jobSettings/console)だけを参照することで、
  * Vueの細粒度リアクティビティにより無関係な変化での再描画を避ける。
  */
 import { defineStore } from 'pinia'
@@ -14,6 +14,7 @@ export const useAppStore = defineStore('app', () => {
   const grbl = reactive<AppState['grbl']>(structuredClone(initialAppState.grbl))
   const job = reactive<AppState['job']>(structuredClone(initialAppState.job))
   const osc = reactive<AppState['osc']>(structuredClone(initialAppState.osc))
+  const jobSettings = reactive<AppState['jobSettings']>(structuredClone(initialAppState.jobSettings))
   const consoleState = reactive<AppState['console']>(structuredClone(initialAppState.console))
   const control = reactive<AppState['control']>(structuredClone(initialAppState.control))
 
@@ -27,6 +28,7 @@ export const useAppStore = defineStore('app', () => {
     Object.assign(grbl, next.grbl)
     Object.assign(job, next.job)
     Object.assign(osc, next.osc)
+    Object.assign(jobSettings, next.jobSettings)
     Object.assign(consoleState, next.console)
     Object.assign(control, next.control)
   }
@@ -42,5 +44,5 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  return { connection, grbl, job, osc, console: consoleState, control, serialForm, init }
+  return { connection, grbl, job, osc, jobSettings, console: consoleState, control, serialForm, init }
 })

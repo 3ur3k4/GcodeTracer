@@ -16,7 +16,8 @@ import { createApp } from './app'
 import { WsGateway } from './ipc/wsGateway'
 import { SerialTransport } from './serial/transport'
 import type { GrblState } from './grbl/state'
-import { loadServerConfig, parseCliArgs } from './serverConfig'
+import { defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
+import { createFileSettingsStore } from './settings/settingsStore'
 
 const RENDERER_DIST = path.join(__dirname, '..', 'dist')
 
@@ -51,6 +52,7 @@ async function main(): Promise<void> {
   }
 
   const config = loadServerConfig(args)
+  const settingsPath = defaultSettingsPath()
 
   // HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバ。
   let stateRef: GrblState | null = null
@@ -67,11 +69,13 @@ async function main(): Promise<void> {
     createTransport: () => new SerialTransport(),
     // Finder で開くはリモートでは無意味(設計書 §6)。no-op を注入する。
     revealFile: () => {},
+    settingsStore: createFileSettingsStore(settingsPath, (message) => console.error(message)),
   })
 
   httpServer.listen(config.port, config.host, () => {
     console.log(`Gcode Tracer リモートサーバを起動しました: http://${config.host}:${config.port}`)
     console.log(`  静的配信: ${RENDERER_DIST}`)
+    console.log(`  設定の保存先: ${settingsPath}`)
     console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
   })
 

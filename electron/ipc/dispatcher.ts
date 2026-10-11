@@ -42,6 +42,7 @@ export interface GatewayHandlers {
   cancel(): void
   setPollInterval(ms: number): void
   updateOscSettings(ip: string, port: number, enabled: boolean): void
+  updateJobSettings(returnToOriginOnComplete: boolean): void
   revealFile(filePath: string): void
   listPorts(): Promise<PortInfo[]>
   /** ロード済みジョブの本文。状態pushに載せない大きなデータを要求時に1回だけ返す。 */
@@ -121,6 +122,9 @@ export async function dispatchRendererMessage(
       break
     case 'update-osc-settings':
       handlers.updateOscSettings(message.ip, message.port, message.enabled)
+      break
+    case 'update-job-settings':
+      handlers.updateJobSettings(message.returnToOriginOnComplete)
       break
     case 'reveal-file':
       handlers.revealFile(message.filePath)

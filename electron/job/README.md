@@ -4,6 +4,8 @@
 
 - `jobRunner.ts`: Gコードファイルの行送り・一時停止/再開/キャンセル・進捗追跡(`currentLine`/`totalLines`)を担う。
 - 進捗の `currentLine` は「ok/errorが返り完了した行数」であり、「送信した行数」ではない。
+- エラーなく最終行まで完了したときだけ `onComplete` を呼ぶ(cancel・エラー停止では呼ばない)。
+  完了後の動作(例: 設定 `jobSettings.returnToOriginOnComplete` による原点復帰)は `app.ts` が決める。
 - `loadedJob.ts`: 実行対象のGコード本文(lines)の単一保持者(設計書 §14.7)。
   - ジョブは「登録(`load-file`)」と「開始(`start`)」に分かれる。`start` は lines を伴わず、ここが持つものを実行する。
   - 接続(シリアル)のライフサイクルから独立。切断・再接続・ジョブ完了では失われず、破棄は次の登録による置換か

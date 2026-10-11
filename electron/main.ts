@@ -4,6 +4,7 @@ import { IPC_CHANNELS } from '../shared/ipcContract'
 import { createApp, type App } from './app'
 import { IpcGateway } from './ipc/gateway'
 import { SerialTransport } from './serial/transport'
+import { createFileSettingsStore } from './settings/settingsStore'
 
 const APP_ROOT = path.join(__dirname, '..')
 const MAIN_DIST = path.join(APP_ROOT, 'dist-electron')
@@ -40,6 +41,9 @@ function createWindow(): void {
     createGateway: (state, handlers) => new IpcGateway(win!, state, handlers),
     createTransport: () => new SerialTransport(),
     revealFile: (filePath) => shell.showItemInFolder(filePath),
+    settingsStore: createFileSettingsStore(path.join(app.getPath('userData'), 'settings.json'), (message) =>
+      console.error(message),
+    ),
   })
 
   win.on('enter-full-screen', () => win?.webContents.send(IPC_CHANNELS.fullscreenChanged, true))

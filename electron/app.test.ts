@@ -7,8 +7,9 @@ import { createApp } from './app'
 import { MockTransport } from './serial/mockTransport'
 import type { GatewayHandlers } from './ipc/dispatcher'
 import type { GrblState } from './grbl/state'
+import { createMemorySettingsStore, type SettingsStore } from './settings/settingsStore'
 
-function setup() {
+function setup(settingsStore: SettingsStore = createMemorySettingsStore()) {
   const transport = new MockTransport()
   let handlers!: GatewayHandlers
   let state!: GrblState
@@ -21,6 +22,7 @@ function setup() {
     },
     createTransport: () => transport,
     revealFile: vi.fn(),
+    settingsStore,
   })
 
   return { app, transport, handlers, state }
@@ -176,5 +178,73 @@ describe('clear-file', () => {
     expect(state.getState().job.fileName).toBeNull()
     expect(state.getState().job.loadedLines).toBe(0)
     expect(handlers.getJobLines()).toEqual({ fileName: null, lines: [] })
+  })
+})
+
+describe('完了時に原点へ戻る', () => {
+  const RETURN = 'G90 G0 X0 Y0 Z0\n'
+
+  it('既定(無効)では完了後に原点復帰を送らない', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.loadFile('sample.gcode', LINES)
+    handlers.start(0)
+    await flushUntilIdle(state)
+    await flush()
+
+    expect(transport.writes).not.toContain(RETURN)
+  })
+
+  it('有効時はエラーなく完走したあとに原点復帰を送る', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.updateJobSettings(true)
+    expect(state.getState().jobSettings.returnToOriginOnComplete).toBe(true)
+
+    handlers.loadFile('sample.gcode', LINES)
+    handlers.start(0)
+    await flushUntilIdle(state)
+    await flush()
+
+    expect(transport.writes.filter((w) => w !== '?')).toEqual(['G0 X1\n', 'G0 X2\n', 'G0 X3\n', RETURN])
+  })
+
+  it('有効でもエラー停止では原点復帰しない', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.updateJobSettings(true)
+    handlers.loadFile('sample.gcode', LINES)
+    transport.queueResponse('error:2\r\n')
+    handlers.start(0)
+    await flushUntilIdle(state)
+    await flush()
+
+    expect(transport.writes).not.toContain(RETURN)
+  })
+
+  it('有効でもキャンセルでは原点復帰しない', async () => {
+    const { handlers, transport } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.updateJobSettings(true)
+    handlers.loadFile('sample.gcode', LINES)
+    handlers.start(0)
+    handlers.cancel()
+    await flush()
+
+    expect(transport.writes).not.toContain(RETURN)
+  })
+
+  it('設定の変更は保存され、次回起動時に読み戻される', () => {
+    const store = createMemorySettingsStore()
+
+    setup(store).handlers.updateJobSettings(true)
+    expect(store.load().jobSettings.returnToOriginOnComplete).toBe(true)
+
+    const { state } = setup(store)
+    expect(state.getState().jobSettings.returnToOriginOnComplete).toBe(true)
   })
 })
