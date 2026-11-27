@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events'
 import type { AppState, ConsoleLine } from '../../shared/ipcContract'
 import { initialAppState } from '../../shared/ipcContract'
 import type { GrblEvent, Position } from './parser'
+import type { AckResult } from './scheduler'
 import { formatAlarmCode, formatErrorCode } from './errors'
 
 const MAX_CONSOLE_LINES = 500
@@ -21,6 +22,9 @@ export class GrblState {
   private state: AppState
   private lastWco: Position | null = null
   private nextConsoleId = 1
+  // ユーザーが明示的に '?' を送ったとき、次の状態報告を 1 回だけコンソールへ出す。
+  // GRBL の応答はポーリング分と区別できないため、「次に届いたもの」をその応答とみなす。
+  private echoNextStatus = false
   private emitter = new EventEmitter()
 
   constructor(initial: AppState = structuredClone(initialAppState)) {
@@ -67,13 +71,68 @@ export class GrblState {
     return this.state.control.holderId
   }
 
-  appendConsoleLine(direction: ConsoleLine['direction'], text: string, isError = false): void {
+  /** 追加した行の id を返す(tx 行の ack を後から確定させるため)。 */
+  appendConsoleLine(
+    direction: ConsoleLine['direction'],
+    text: string,
+    isError = false,
+    ack?: ConsoleLine['ack'],
+  ): number {
     // エラーかどうかの判定はここ(parser のイベント種別)でしか行わない。表示側での再判定を避けるため、
     // 全体フラグ(hasError)だけでなく行にも持たせる(設計書 §14.3)。
-    this.state.console.lines.push({ id: this.nextConsoleId++, direction, text, timestamp: Date.now(), isError })
+    const id = this.nextConsoleId++
+    const line: ConsoleLine = { id, direction, text, timestamp: Date.now(), isError }
+    if (ack) line.ack = ack
+    this.state.console.lines.push(line)
     if (this.state.console.lines.length > MAX_CONSOLE_LINES) this.state.console.lines.shift()
     if (isError) this.state.console.hasError = true
     this.notify()
+    return id
+  }
+
+  /**
+   * 送信行(tx, ack: 'pending')の結果を確定する。error のときは説明付きの行を続けて追記する。
+   * 対応付けは scheduler の完了コールバックが行うため、ここでは受け取った結果を反映するだけ。
+   */
+  resolveConsoleAck(id: number, result: AckResult): void {
+    const line = this.state.console.lines.find((l) => l.id === id)
+    if (line) line.ack = result.ok ? 'ok' : 'error'
+    if (result.ok) {
+      this.notify()
+      return
+    }
+    this.appendAckError('', result.code)
+  }
+
+  /**
+   * 応答が二度と来なくなった送信(ソフトリセット・切断でキューが破棄された)の pending 表示を外す。
+   * GRBL 側で実行されたかは確定できないため、ok/error のどちらにも倒さない。
+   */
+  abandonPendingAcks(): void {
+    let changed = false
+    for (const line of this.state.console.lines) {
+      if (line.ack === 'pending') {
+        delete line.ack
+        changed = true
+      }
+    }
+    if (changed) this.notify()
+  }
+
+  /** error:N を説明付きで追記する。prefix はジョブ行の位置など送信元の情報(例: '行12: G1 X10')。 */
+  appendAckError(prefix: string, code: number): void {
+    const body = `error:${code} ${formatErrorCode(code)}`
+    this.appendConsoleLine('rx', prefix ? `${prefix} → ${body}` : body, true)
+  }
+
+  /** 次に届く状態報告を 1 回だけコンソールへ出す(ユーザーの '?' 用)。 */
+  requestStatusEcho(): void {
+    this.echoNextStatus = true
+  }
+
+  /** 切断時に呼ぶ。応答の来なかった '?' のエコー待ちを次の接続へ持ち越さない。 */
+  cancelStatusEcho(): void {
+    this.echoNextStatus = false
   }
 
   applyGrblEvent(event: GrblEvent): void {
@@ -94,13 +153,18 @@ export class GrblState {
         } else if (event.wpos) {
           this.state.grbl.wpos = event.wpos
         }
+        if (this.echoNextStatus) {
+          this.echoNextStatus = false
+          this.appendConsoleLine('rx', event.raw)
+          return // appendConsoleLineが既にnotify済み
+        }
         break
       }
+      // ok/error はどの送信への応答かを知る送信元(app.ts の完了コールバック / jobRunner)が
+      // resolveConsoleAck / appendAckError で表示する。ここで生イベントから追記すると
+      // 送信元の情報が失われ、ジョブ行の ok でコンソールが埋まる。
       case 'ok':
-        this.appendConsoleLine('rx', 'ok')
-        return // appendConsoleLineが既にnotify済み
       case 'error':
-        this.appendConsoleLine('rx', `error:${event.code} ${formatErrorCode(event.code)}`, true)
         return
       case 'alarm':
         this.state.grbl.machineState = 'Alarm'

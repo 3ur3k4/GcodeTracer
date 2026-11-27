@@ -99,6 +99,9 @@ export const consoleLineSchema = z.object({
   // その行がエラー/アラームか。判定は state.ts(parser のイベント種別)が行い、表示側は再判定しない。
   // クライアントで `error:` 等の文字列マッチをやり直すと、GRBL の解釈がレンダラへ漏れる。
   isError: z.boolean(),
+  // tx 行のみ: その送信に対する GRBL の応答(ok/error)。対応付けは Main が scheduler の FIFO で行う。
+  // 表示側は直前・直後の行から ok を推測しない。ok が返らない送信(リアルタイムコマンド)には付かない。
+  ack: z.enum(['pending', 'ok', 'error']).optional(),
 })
 export type ConsoleLine = z.infer<typeof consoleLineSchema>
 

@@ -88,14 +88,19 @@ export class GrblScheduler {
     return this.bufferUsed
   }
 
-  /** 'ok'または'error:N'を受信したら呼ぶ。先頭の未確定コマンドを解放し、次を送信する */
-  onAck(result: AckResult): void {
+  /**
+   * 'ok'または'error:N'を受信したら呼ぶ。先頭の未確定コマンドを解放し、次を送信する。
+   * 対応する送信済みコマンドがあれば true を返す。false はソフトリセット後などに遅れて届いた
+   * 応答で、どの送信にも対応付けられない(表示の扱いは呼び出し側が決める)。
+   */
+  onAck(result: AckResult): boolean {
     const done = this.inFlight.shift()
     if (done) {
       this.bufferUsed -= done.byteLength
       done.onComplete?.(result)
     }
     this.pump()
+    return done !== undefined
   }
 
   private pump(): void {
@@ -119,6 +124,14 @@ export class GrblScheduler {
       this.transport.write(next.command)
       next.onSend?.()
     }
+  }
+
+  /**
+   * ユーザーが明示的に要求した状態報告('?')。キューを経由せず即時送信する。
+   * ポーリングのタイマーには触れない(応答は notifyStatusReceived で通常どおり受け取られる)。
+   */
+  requestStatusReport(): void {
+    this.transport.write(REALTIME_STATUS_QUERY)
   }
 
   cycleStartResume(): void {

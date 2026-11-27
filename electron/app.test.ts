@@ -248,3 +248,128 @@ describe('完了時に原点へ戻る', () => {
     expect(state.getState().jobSettings.returnToOriginOnComplete).toBe(true)
   })
 })
+
+describe('コンソール送信', () => {
+  const MANY = Array.from({ length: 60 }, (_, i) => `G1 X${i}`)
+
+  async function connected() {
+    const ctx = setup()
+    await ctx.handlers.connect('/dev/mock-grbl', 115200)
+    await flush() // 接続直後のポーリング応答を処理しておく
+    return ctx
+  }
+
+  it('? はキューを経由せず即時送信し、次の状態報告を 1 行だけ表示する(ポーリング応答は出さない)', async () => {
+    const { handlers, transport, state } = await connected()
+    const before = state.getState().console.lines.length
+
+    handlers.sendCommand('?')
+    await flush()
+
+    expect(transport.writes.at(-1)).toBe('?')
+    expect(transport.writes).not.toContain('?\n')
+    const added = state.getState().console.lines.slice(before)
+    expect(added.map((l) => [l.direction, l.text])).toEqual([
+      ['tx', '?'],
+      ['rx', '<Idle|MPos:0.000,0.000,0.000|FS:0,0>'],
+    ])
+
+    // 以後の状態報告(ポーリング分)はコンソールに出ない
+    transport.emit('<Idle|MPos:1.000,0.000,0.000|FS:0,0>\r\n')
+    expect(state.getState().console.lines.length).toBe(before + 2)
+  })
+
+  it('! はジョブ実行中でもジョブ行より先に送られる', async () => {
+    const { handlers, transport } = await connected()
+    handlers.loadFile('many.gcode', MANY)
+    handlers.start(0)
+
+    handlers.sendCommand('!')
+
+    const bang = transport.writes.indexOf('!')
+    expect(bang).toBeGreaterThan(-1)
+    expect(transport.writes.indexOf(`${MANY.at(-1)}\n`)).toBe(-1) // 末尾行はまだ送られていない
+    handlers.cancel()
+  })
+
+  it('連続送信でも ok/error は送信行それぞれに対応付けられる', async () => {
+    const { handlers, transport, state } = await connected()
+    transport.queueResponse('ok\r\n')
+    transport.queueResponse('error:20\r\n')
+
+    handlers.sendCommand('G0 X1')
+    handlers.sendCommand('G5 X1')
+    await flush()
+
+    const lines = state.getState().console.lines
+    expect(lines.find((l) => l.text === 'G0 X1')?.ack).toBe('ok')
+    expect(lines.find((l) => l.text === 'G5 X1')?.ack).toBe('error')
+    const errorLine = lines.find((l) => l.isError)
+    expect(errorLine).toMatchObject({ direction: 'rx' })
+    expect(errorLine?.text).toMatch(/^error:20 /)
+    // エラー行は失敗した送信行の直後に出る(診断ログの案内はさらにその後)
+    expect(lines.indexOf(errorLine!)).toBe(lines.findIndex((l) => l.text === 'G5 X1') + 1)
+    expect(lines.some((l) => l.text === 'ok')).toBe(false)
+  })
+
+  it('ジョブ行の ok は表示せず、error は行番号付きで表示する', async () => {
+    const { handlers, transport, state } = await connected()
+    transport.queueResponse('ok\r\n')
+    transport.queueResponse('error:2\r\n')
+
+    handlers.loadFile('sample.gcode', LINES)
+    handlers.start(0)
+    await flushUntilIdle(state)
+
+    const lines = state.getState().console.lines
+    expect(lines.some((l) => l.text === 'ok')).toBe(false)
+    const err = lines.find((l) => l.isError)
+    expect(err?.text).toMatch(/^行2: G0 X2 → error:2 /)
+  })
+
+  it('ジョブ実行中の通常行・ジョグは拒否して通知する', async () => {
+    const { handlers, transport, state } = await connected()
+    handlers.loadFile('many.gcode', MANY)
+    handlers.start(0)
+
+    handlers.sendCommand('G91')
+    handlers.jog(1, 0, 0, 1)
+
+    expect(transport.writes).not.toContain('G91\n')
+    expect(transport.writes.some((w) => w.startsWith('G91 G0'))).toBe(false)
+    const infos = state.getState().console.lines.filter((l) => l.direction === 'info').map((l) => l.text)
+    expect(infos.some((t) => t.includes('コマンドを送信できません'))).toBe(true)
+    expect(infos.some((t) => t.includes('ジョグできません'))).toBe(true)
+    handlers.cancel()
+  })
+
+  it('ジョグ後の G90 は表示せず、ジョグ行の ack だけを確定させる', async () => {
+    const { handlers, state } = await connected()
+    handlers.jog(1, 0, 0, 1)
+    await flush()
+
+    const lines = state.getState().console.lines.filter((l) => l.direction !== 'info')
+    expect(lines.map((l) => [l.text, l.ack])).toEqual([['G91 G0 G21 X1.000', 'ok']])
+  })
+
+  it('対応する送信の無い ok は無視し、error は表示する', async () => {
+    const { transport, state } = await connected()
+    const before = state.getState().console.lines.length
+
+    transport.emit('ok\r\n')
+    expect(state.getState().console.lines.length).toBe(before)
+
+    transport.emit('error:9\r\n')
+    expect(state.getState().console.lines.at(-1)).toMatchObject({ isError: true })
+  })
+
+  it('ソフトリセットで応答が来なくなった送信の pending 表示を外す', async () => {
+    const { handlers, transport, state } = await connected()
+    transport.write = () => {} // 応答を返さない(ok 待ちのまま)
+    handlers.sendCommand('G4 P10')
+    expect(state.getState().console.lines.find((l) => l.text === 'G4 P10')?.ack).toBe('pending')
+
+    handlers.softReset()
+    expect(state.getState().console.lines.find((l) => l.text === 'G4 P10')?.ack).toBeUndefined()
+  })
+})

@@ -162,6 +162,25 @@ describe('GrblScheduler character-counting', () => {
   })
 })
 
+describe('GrblScheduler console-facing helpers', () => {
+  it('requestStatusReport はキューを経由せず即座に ? を送る', () => {
+    const transport = new RecordingTransport()
+    const scheduler = new GrblScheduler(transport, { rxBufferSize: 10 })
+    scheduler.enqueue('G0 X1234') // 9 bytes: バッファがほぼ埋まる
+    scheduler.enqueue('G0 X5678') // 収まらず待機
+    scheduler.requestStatusReport()
+    expect(transport.writes).toEqual(['G0 X1234\n', '?'])
+  })
+
+  it('onAck は対応する送信があったかを返す', () => {
+    const transport = new RecordingTransport()
+    const scheduler = new GrblScheduler(transport)
+    scheduler.enqueue('G0 X1')
+    expect(scheduler.onAck({ ok: true })).toBe(true)
+    expect(scheduler.onAck({ ok: true })).toBe(false)
+  })
+})
+
 describe('GrblScheduler ACK-based status polling', () => {
   beforeEach(() => {
     vi.useFakeTimers()

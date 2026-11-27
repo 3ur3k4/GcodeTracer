@@ -22,6 +22,7 @@ describe('parseLine', () => {
       mpos: { x: 1, y: 2, z: -3.5 },
       wpos: undefined,
       wco: undefined,
+      raw: '<Idle|MPos:1.000,2.000,-3.500|FS:0,0>',
     })
   })
 
@@ -33,6 +34,7 @@ describe('parseLine', () => {
       mpos: { x: 10, y: 0, z: 0 },
       wpos: undefined,
       wco: { x: 1, y: 1, z: 0 },
+      raw: '<Run|MPos:10.000,0.000,0.000|WCO:1.000,1.000,0.000>',
     })
   })
 
@@ -86,7 +88,14 @@ describe('GrblParser.feed', () => {
     const parser = new GrblParser()
     expect(parser.feed('ok\r\n<Idle|MPos:0.0')).toEqual([{ type: 'ok' }])
     expect(parser.feed('00,0.000,0.000>\r\n')).toEqual([
-      { type: 'status', machineState: 'Idle', mpos: { x: 0, y: 0, z: 0 }, wpos: undefined, wco: undefined },
+      {
+        type: 'status',
+        machineState: 'Idle',
+        mpos: { x: 0, y: 0, z: 0 },
+        wpos: undefined,
+        wco: undefined,
+        raw: '<Idle|MPos:0.000,0.000,0.000>',
+      },
     ])
   })
 })

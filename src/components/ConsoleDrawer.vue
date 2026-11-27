@@ -13,6 +13,10 @@ const store = useAppStore()
 const ipc = useIpc()
 const { canOperate } = useControl()
 const sendDisabled = computed(() => !canOperate.value || !store.connection.connected)
+// ジョブ実行中も入力は止めない(? ! ~ は常に送れる)。通常行の拒否は Main が行い、info で通知される。
+const placeholder = computed(() =>
+  store.job.running ? 'ジョブ実行中: ? ! ~ のみ送信できます' : 'Gコード / $コマンド / ? ! ~ を入力',
+)
 
 const isOpen = ref(props.modelValue)
 // 親（リサイザー操作）からの変更を反映
@@ -28,10 +32,6 @@ let savedInput = ''
 
 const hasError = computed(() => store.console.hasError)
 
-function isOkOnly(line: ConsoleLine): boolean {
-  return line.direction === 'rx' && line.text.trim() === 'ok'
-}
-
 // エラー判定(line.isError)は state.ts が行う。ここで GRBL の応答文字列を解釈し直さない。
 function prefix(line: ConsoleLine): string {
   if (line.direction === 'tx') return '> '
@@ -40,21 +40,9 @@ function prefix(line: ConsoleLine): string {
   return ''
 }
 
-// txコマンドに対応するokは表示しない。tx直後のokのみ折りたたむ。
-const filteredLines = computed(() => {
-  const lines = store.console.lines
-  const result: ConsoleLine[] = []
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    if (isOkOnly(line)) {
-      // 直前のtxが存在する場合はokを非表示（送信確認okは冗長）
-      const prev = result[result.length - 1]
-      if (prev && prev.direction === 'tx') continue
-    }
-    result.push(line)
-  }
-  return result
-})
+// 送信行への応答(ok/error)は Main が tx 行の ack として確定させる。ここでは記号に置き換えるだけで、
+// 前後の行から ok を推測しない。
+const ACK_MARK: Record<NonNullable<ConsoleLine['ack']>, string> = { pending: '…', ok: '✓', error: '✗' }
 
 function send(): void {
   const trimmed = command.value.trim()
@@ -118,12 +106,12 @@ watch(logEl, (el, _old, onCleanup) => {
     <template v-if="isOpen">
       <div ref="logEl" class="log">
         <div
-          v-for="line in filteredLines"
+          v-for="line in store.console.lines"
           :key="line.id"
           class="logLine"
           :class="{ tx: line.direction === 'tx', rx: line.direction === 'rx' && !line.isError, error: line.isError, info: line.direction === 'info' }"
         >
-          {{ prefix(line) }}{{ line.text }}
+          {{ prefix(line) }}{{ line.text }}<span v-if="line.ack" class="ack" :class="line.ack">{{ ' ' + ACK_MARK[line.ack] }}</span>
         </div>
       </div>
       <form class="inputRow" @submit.prevent="send">
@@ -132,7 +120,7 @@ watch(logEl, (el, _old, onCleanup) => {
           v-model="command"
           class="input"
           type="text"
-          placeholder="Gコード / $コマンドを入力"
+          :placeholder="placeholder"
           :disabled="sendDisabled"
           @keydown="onKeyDown"
         />
@@ -212,6 +200,15 @@ watch(logEl, (el, _old, onCleanup) => {
 }
 .logLine.info {
   color: var(--warning);
+}
+.ack.pending {
+  opacity: 0.5;
+}
+.ack.ok {
+  color: var(--accent);
+}
+.ack.error {
+  color: var(--danger);
 }
 .inputRow {
   flex: none;

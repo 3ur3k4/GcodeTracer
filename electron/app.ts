@@ -4,8 +4,7 @@
  */
 import { GrblState } from './grbl/state'
 import { GrblParser } from './grbl/parser'
-import { GrblScheduler, OVERSIZE_ERROR_CODE } from './grbl/scheduler'
-import { formatErrorCode } from './grbl/errors'
+import { GrblScheduler, type AckResult } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
 import { LoadedJob } from './job/loadedJob'
 import { OscBridge } from './osc/oscBridge'
@@ -44,11 +43,48 @@ export function createApp(deps: AppDeps): App {
   let scheduler: GrblScheduler | null = null
   let jobRunner: JobRunner | null = null
 
+  /**
+   * 送信行をコンソールへ記録してキューに積む。ok/error は scheduler の FIFO が「この行自身」の
+   * 完了として返すので、それを tx 行の ack に反映する(表示側で ok を推測させない)。
+   */
+  function enqueueLogged(command: string): void {
+    if (!scheduler) return
+    const id = state.appendConsoleLine('tx', command, false, 'pending')
+    scheduler.enqueue(command, (result) => state.resolveConsoleAck(id, result))
+  }
+
+  /** コンソールに出さない補助行(例: ジョグ後の G90)。成功は黙って流し、失敗だけは理由を残す。 */
+  function enqueueSilent(command: string): void {
+    if (!scheduler) return
+    scheduler.enqueue(command, (result: AckResult) => {
+      if (!result.ok) state.appendAckError(command, result.code)
+    })
+  }
+
+  /**
+   * ジョブ実行中(一時停止中を含む)は手動の通常行を拒否する。ジョブは全行をまとめてキューに積むため、
+   * 割り込ませるとファイル末尾まで待たされるうえ、G91 等でジョブの座標系を壊しうる。
+   * また一時停止の clearQueue() で黙って破棄されてしまう。
+   */
+  function rejectIfJobRunning(what: string): boolean {
+    if (!state.getState().job.running) return false
+    state.appendConsoleLine('info', `ジョブ実行中は${what}できません(停止してから操作してください)`)
+    return true
+  }
+
+  /**
+   * ソフトリセット。送信済み・未送信の行は破棄され完了コールバックが呼ばれなくなるため、
+   * それらの tx 行の pending 表示も外す。
+   */
+  function resetScheduler(): void {
+    if (!scheduler) return
+    scheduler.softReset()
+    state.abandonPendingAcks()
+  }
+
   /** ワーク原点(X0 Y0 Z0)への早送り。手動の「原点へ戻る」とジョブ完走時の自動復帰で共有する。 */
   function enqueueGotoWorkZero(): void {
-    if (!scheduler) return
-    state.appendConsoleLine('tx', 'G90 G0 X0 Y0 Z0')
-    scheduler.enqueue('G90 G0 X0 Y0 Z0')
+    enqueueLogged('G90 G0 X0 Y0 Z0')
   }
 
   /** ジョブ完走時の自動動作(設定で切り替え)。 */
@@ -60,6 +96,8 @@ export function createApp(deps: AppDeps): App {
 
   function teardownConnection(): void {
     scheduler?.stopPolling()
+    state.cancelStatusEcho()
+    state.abandonPendingAcks()
     // 接続が失われた時点でジョブは継続不能。running を残すと以後 load-file が永久に拒否されるため、
     // ここで確実に停止状態へ落とす(ロード済みの lines 自体は保持したまま)。
     if (jobRunner?.isRunning()) jobRunner.cancel()
@@ -96,14 +134,9 @@ export function createApp(deps: AppDeps): App {
       }
 
       const connParser = new GrblParser()
-      const connScheduler = new GrblScheduler(t, {
-        onOversizeRejected: (command) =>
-          state.appendConsoleLine(
-            'info',
-            `error:${OVERSIZE_ERROR_CODE} ${formatErrorCode(OVERSIZE_ERROR_CODE)}(${command.length}文字の行を送信せず破棄: ${command.slice(0, 40)}…)`,
-            true,
-          ),
-      })
+      // RXバッファに収まらない行は scheduler が error:11 で完了させる。表示はその行の送信元
+      // (enqueueLogged の tx 行 / jobRunner の行番号付きエラー)が行うため、ここでは重ねて通知しない。
+      const connScheduler = new GrblScheduler(t)
       transport = t
       parser = connParser
       scheduler = connScheduler
@@ -116,7 +149,11 @@ export function createApp(deps: AppDeps): App {
           state.applyGrblEvent(event)
           if (event.type === 'status') connScheduler.notifyStatusReceived()
           else if (event.type === 'ok') connScheduler.onAck({ ok: true })
-          else if (event.type === 'error') connScheduler.onAck({ ok: false, code: event.code })
+          else if (event.type === 'error') {
+            // 対応する送信が無い error(ソフトリセット直後に遅れて届いた等)も、黙って捨てずに表示する。
+            // 対応の無い ok は情報が無いので表示しない。
+            if (!connScheduler.onAck({ ok: false, code: event.code })) state.appendAckError('', event.code)
+          }
         }
       })
       t.onClose(() => {
@@ -138,51 +175,70 @@ export function createApp(deps: AppDeps): App {
 
     sendCommand(command) {
       if (!scheduler) return
-      state.appendConsoleLine('tx', command)
-      scheduler.enqueue(command)
+      const trimmed = command.trim()
+      // 1 文字だけのリアルタイムコマンドは通常行として送らない。"?\n" のように送ると GRBL は '?' を
+      // 抜き取って状態報告を返し、残った改行に ok を返す(応答がポーリング分と区別できず表示されない)。
+      // また通常キューに入れるとジョブ実行中はファイル末尾まで送られない。
+      switch (trimmed) {
+        case '?':
+          state.appendConsoleLine('tx', '?')
+          state.requestStatusEcho()
+          scheduler.requestStatusReport()
+          return
+        case '!':
+          state.appendConsoleLine('tx', '! (feed hold)')
+          scheduler.feedHold()
+          return
+        case '~':
+          state.appendConsoleLine('tx', '~ (cycle start / resume)')
+          scheduler.cycleStartResume()
+          return
+      }
+      if (rejectIfJobRunning('コマンドを送信')) return
+      enqueueLogged(trimmed)
     },
 
     jog(x, y, z, stepSize) {
       if (!scheduler) return
+      if (rejectIfJobRunning('ジョグ')) return
       const parts = ['G91', 'G0', 'G21']
       if (x !== 0) parts.push(`X${(x * stepSize).toFixed(3)}`)
       if (y !== 0) parts.push(`Y${(y * stepSize).toFixed(3)}`)
       if (z !== 0) parts.push(`Z${(z * stepSize).toFixed(3)}`)
       if (parts.length === 3) return
-      const cmd = parts.join(' ')
-      state.appendConsoleLine('tx', cmd)
-      scheduler.enqueue(cmd)
+      enqueueLogged(parts.join(' '))
       // G91(相対モード)を送信したままにするとWork ZeroなどのG0コマンドが誤動作するため即座に戻す
-      scheduler.enqueue('G90')
+      enqueueSilent('G90')
     },
 
     zero(axis) {
       if (!scheduler) return
-      const cmd = `G10 L20 P0 ${axis}0`
-      state.appendConsoleLine('tx', cmd)
-      scheduler.enqueue(cmd)
+      if (rejectIfJobRunning('ワーク原点を設定')) return
+      enqueueLogged(`G10 L20 P0 ${axis}0`)
     },
 
     gotoWorkZero() {
+      if (!scheduler) return
+      if (rejectIfJobRunning('原点へ移動')) return
       enqueueGotoWorkZero()
     },
 
     home() {
       if (!scheduler) return
-      state.appendConsoleLine('tx', '$H')
-      scheduler.enqueue('$H')
+      if (rejectIfJobRunning('ホーミング')) return
+      enqueueLogged('$H')
     },
 
     unlock() {
       if (!scheduler) return
-      state.appendConsoleLine('tx', '$X')
-      scheduler.enqueue('$X')
+      if (rejectIfJobRunning('アラーム解除')) return
+      enqueueLogged('$X')
     },
 
     softReset() {
       if (!scheduler) return
-      state.appendConsoleLine('tx', '\x18 (soft reset)')
-      scheduler.softReset()
+      state.appendConsoleLine('tx', 'Ctrl-X (soft reset)')
+      resetScheduler()
     },
 
     loadFile(fileName, lines) {
@@ -230,7 +286,7 @@ export function createApp(deps: AppDeps): App {
       jobRunner?.cancel()
       // pauseでFeed Hold(!を送信)している場合、GRBLがHold状態のままになるため
       // ソフトリセットでIdle状態に戻す。schedulerのinFlight/bufferUsedも同時にリセットされる。
-      scheduler?.softReset()
+      resetScheduler()
     },
 
     setPollInterval(ms) {

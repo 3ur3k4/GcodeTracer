@@ -15,7 +15,8 @@ export type GrblEvent =
   | { type: 'ok' }
   | { type: 'error'; code: number }
   | { type: 'alarm'; code: number }
-  | { type: 'status'; machineState: MachineState; mpos?: Position; wpos?: Position; wco?: Position }
+  // raw はユーザーが明示的に '?' を送ったときにコンソールへそのまま出すために保持する(整形・再解釈はしない)
+  | { type: 'status'; machineState: MachineState; mpos?: Position; wpos?: Position; wco?: Position; raw: string }
   | { type: 'feedback'; message: string }
   | { type: 'welcome'; raw: string }
   | { type: 'unknown'; raw: string }
@@ -52,6 +53,7 @@ function parseStatusLine(line: string): GrblEvent {
     mpos: parsePositionField(body, 'MPos'),
     wpos: parsePositionField(body, 'WPos'),
     wco: parsePositionField(body, 'WCO'),
+    raw: line,
   }
 }
 

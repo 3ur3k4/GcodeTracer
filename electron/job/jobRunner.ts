@@ -94,6 +94,10 @@ export class JobRunner {
     this.state.setJobProgress({ currentLine: this.completedCount })
 
     if (!result.ok) {
+      // ジョブ行の ok はコンソールに出さないが、error はどの行で起きたかを付けて出す。
+      // FIFO で完了するため、completedCount(1始まり)がこの応答に対応する行番号になる。
+      const lineNo = this.completedCount
+      this.state.appendAckError(`行${lineNo}: ${this.lines[lineNo - 1]?.trim() ?? ''}`, result.code)
       // エラー発生時はジョブを停止する。scheduler内で未送信のまま残っている行(同期的にenqueue済みだが
       // バッファ待ちのもの)も、ここで明示的に破棄しないと送信され続けてしまうため必ずclearQueueする。
       this.scheduler.clearQueue()

@@ -31,4 +31,15 @@ describe('sanitizeGcodeLine', () => {
     expect(sanitizeGcodeLine('  $H\n')).toBe('$H')
     expect(sanitizeGcodeLine('G10 L20 P0 X0')).toBe('G10 L20 P0 X0')
   })
+
+  it('行内の改行・制御文字は空白に置き換える(1件のキュー項目に ok が2つ返るのを防ぐ)', () => {
+    expect(sanitizeGcodeLine('G0 X1\nG0 X2')).toBe('G0 X1 G0 X2')
+    expect(sanitizeGcodeLine('G0\x18 X1\r')).toBe('G0  X1')
+  })
+
+  it('行内のリアルタイム文字 ? ! ~ を取り除く(専用経路以外から送らない)', () => {
+    expect(sanitizeGcodeLine('G1 X1 ! Y2')).toBe('G1 X1  Y2')
+    expect(sanitizeGcodeLine('?')).toBe('')
+    expect(sanitizeGcodeLine('~G0 X0')).toBe('G0 X0')
+  })
 })
