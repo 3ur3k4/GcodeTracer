@@ -39,7 +39,24 @@ export function createApp(deps: AppDeps): App {
   // 保存済みの設定を、クライアントへ最初の状態を push する前に反映する。
   state.setJobSettings(deps.settingsStore.load().jobSettings)
   const detachLog = log.attach(state)
+  state.setDiagnosticsLocation(log.location)
   if (log.location) state.appendConsoleLine('info', `診断ログの保存先: ${log.location}`)
+
+  // 異常の詳細を診断ログへ書き出したら、画面へ知らせる(設定/メニューの「診断ログ」で確認できる)。
+  // onIncident は state の購読の最中にも呼ばれるため、state への書き込みはマイクロタスクへ逃がす
+  // (同期で書くと購読処理が再入して、コンソール行の処理順が崩れる)。
+  // アラームに続けてエラーが出るなど連続しやすいので、コンソールへの案内は間引く。件数・最新の要約は毎回更新する。
+  const INCIDENT_NOTICE_INTERVAL_MS = 10_000
+  let lastIncidentNoticeAt = -Infinity
+  const detachIncident = log.onIncident((summary) => {
+    queueMicrotask(() => {
+      const now = Date.now()
+      state.recordIncident(summary, now)
+      if (now - lastIncidentNoticeAt < INCIDENT_NOTICE_INTERVAL_MS) return
+      lastIncidentNoticeAt = now
+      state.appendConsoleLine('info', '詳細(直前の通信・機械状態)を診断ログに記録しました。設定(ペンダントはメニュー)の「診断ログ」から確認できます')
+    })
+  })
   const oscBridge = new OscBridge(state)
   oscBridge.start()
   // ロード済みジョブは接続のライフサイクルから独立している(切断・再接続で失われない / 設計書 §14.7)。
@@ -325,6 +342,10 @@ export function createApp(deps: AppDeps): App {
       deps.revealFile(filePath)
     },
 
+    getDiagnosticLog() {
+      return log.readTail()
+    },
+
     getJobLines() {
       return loadedJob.snapshot()
     },
@@ -343,6 +364,7 @@ export function createApp(deps: AppDeps): App {
         await t.close()
       }
       log.info('終了')
+      detachIncident()
       detachLog()
     },
   }

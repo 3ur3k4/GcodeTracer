@@ -97,6 +97,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
     disconnect: vi.fn(),
     sendCommand: vi.fn(),
     reportClientError: vi.fn(),
+    getDiagnosticLog: () => ({ path: null, text: '', truncated: false }),
     jog: vi.fn(),
     zero: vi.fn(),
     gotoWorkZero: vi.fn(),
@@ -170,6 +171,23 @@ describe('WsGateway 基本', () => {
       channel: 'jobLines',
       requestId: 'req-9',
       payload: { fileName: 'a.gcode', lines: ['G0 X1', 'G0 X2'] },
+    })
+  })
+
+  it('diagnosticLog は制御権に関わらず応答する(閲覧専用の端末からもログを取得できる)', () => {
+    const handlers = makeHandlers({
+      getDiagnosticLog: vi.fn(() => ({ path: '/var/log/gt.log', text: 'line\n', truncated: false })),
+    })
+    const { connect } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({ channel: 'diagnosticLog', requestId: 'req-3' })
+
+    expect(socket.sentMessages().find((m) => m.channel === 'diagnosticLog')).toEqual({
+      channel: 'diagnosticLog',
+      requestId: 'req-3',
+      payload: { path: '/var/log/gt.log', text: 'line\n', truncated: false },
     })
   })
 

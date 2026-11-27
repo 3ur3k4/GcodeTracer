@@ -6,6 +6,7 @@
 import { computed } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { usePendantGate } from '@/pendant/composables/usePendantGate'
+import { useDiagnostics } from '@/composables/useDiagnostics'
 import { Menu } from '@lucide/vue'
 
 defineProps<{ showMpos: boolean }>()
@@ -13,6 +14,8 @@ const emit = defineEmits<{ 'toggle-pos': []; 'open-menu': [] }>()
 
 const store = useAppStore()
 const gate = usePendantGate()
+// 未確認の異常記録があればメニューボタンに印を付ける(メニューの「診断ログ」を開くと消える)。
+const diagnostics = useDiagnostics()
 
 const axes = ['x', 'y', 'z'] as const
 
@@ -29,8 +32,13 @@ function fmt(n: number): string {
 <template>
   <header class="header">
     <div class="topRow">
-      <button class="menuButton" aria-label="メニュー" @click="emit('open-menu')">
+      <button
+        class="menuButton"
+        :aria-label="diagnostics.hasUnseen.value ? 'メニュー(診断ログに未確認の異常があります)' : 'メニュー'"
+        @click="emit('open-menu')"
+      >
         <Menu :size="22" :stroke-width="1.75" />
+        <span v-if="diagnostics.hasUnseen.value" class="unseenDot" />
       </button>
       <span class="state" :class="store.grbl.machineState.toLowerCase()">{{ store.grbl.machineState }}</span>
       <span class="fileName">{{ store.job.fileName ?? 'ファイル未登録' }}</span>
@@ -82,6 +90,7 @@ function fmt(n: number): string {
   min-height: 44px;
 }
 .menuButton {
+  position: relative;
   width: 44px;
   height: 44px;
   flex: none;
@@ -93,6 +102,16 @@ function fmt(n: number): string {
   border-radius: var(--radius-md);
   background-color: transparent;
   color: var(--tp);
+}
+.unseenDot {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 .state {
   font-family: var(--font-mono);

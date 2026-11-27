@@ -81,6 +81,15 @@ export const jobLinesResponseSchema = z.object({
 })
 export type JobLines = z.infer<typeof jobLinesResponseSchema>
 
+// 診断ログ(electron/log/diagnosticLog.ts)の末尾。状態pushには載せず、要求時に1回だけ返す。
+// 直近の世代(.1)と現行ファイルを連結し、上限を超える分は先頭(古い側)を切り捨てる。
+export const diagnosticLogResponseSchema = z.object({
+  path: z.string().nullable(),
+  text: z.string(),
+  truncated: z.boolean(),
+})
+export type DiagnosticLogContent = z.infer<typeof diagnosticLogResponseSchema>
+
 // ---------------------------------------------------------------------------
 // Main -> Renderer: 状態の単一push
 // ---------------------------------------------------------------------------
@@ -156,6 +165,15 @@ export const appStateSchema = z.object({
   control: z.object({
     holderId: z.string().nullable(),
   }),
+  // 診断ログ(不具合の原因追跡用)の案内。異常の詳細(直前の通信など)をログへ書き出すたびに更新される。
+  // ログ本文はここに載せない(diagnosticLog チャンネルで要求時に取得する)。
+  diagnostics: z.object({
+    // ログファイルの保存先(Main 側のパス)。書き出し先が無い場合は null。
+    logPath: z.string().nullable(),
+    // この起動以降に詳細を書き出した回数。
+    incidentCount: z.number().int(),
+    lastIncident: z.object({ at: z.number(), summary: z.string() }).nullable(),
+  }),
 })
 
 export type AppState = z.infer<typeof appStateSchema>
@@ -172,6 +190,7 @@ export const initialAppState: AppState = {
   jobSettings: { returnToOriginOnComplete: false },
   console: { lines: [], hasError: false },
   control: { holderId: null },
+  diagnostics: { logPath: null, incidentCount: 0, lastIncident: null },
 }
 
 // Electron 版(単一ローカル利用)で IpcGateway が自動付与する制御権 clientId。
@@ -187,6 +206,7 @@ export const IPC_CHANNELS = {
   stateChanged: 'gcode-tracer:state-changed',
   listPorts: 'gcode-tracer:list-ports',
   jobLines: 'gcode-tracer:job-lines',
+  diagnosticLog: 'gcode-tracer:diagnostic-log',
   fullscreenChanged: 'gcode-tracer:fullscreen-changed',
 } as const
 
@@ -207,6 +227,8 @@ export const wsClientMessageSchema = z.discriminatedUnion('channel', [
   z.object({ channel: z.literal('listPorts'), requestId: z.string().min(1) }),
   // ロード済みジョブの本文取得(同上)。状態pushに載せない大きなデータはこの経路で運ぶ。
   z.object({ channel: z.literal('jobLines'), requestId: z.string().min(1) }),
+  // 診断ログの末尾の取得(同上)。読み取り専用のため制御権に関わらず応答する。
+  z.object({ channel: z.literal('diagnosticLog'), requestId: z.string().min(1) }),
 ])
 export type WsClientMessage = z.infer<typeof wsClientMessageSchema>
 
@@ -217,6 +239,7 @@ export type WsServerMessage =
   | { channel: 'stateChanged'; payload: AppState }
   | { channel: 'listPorts'; requestId: string; payload: PortInfo[] }
   | { channel: 'jobLines'; requestId: string; payload: JobLines }
+  | { channel: 'diagnosticLog'; requestId: string; payload: DiagnosticLogContent }
 
 // アクセスキー不一致で接続を拒否したときの close コード(設計書 §8)。4000 番台はアプリ定義用。
 // クライアントはこれを受けたら再接続を止める(同じキーで何度繋いでも通らないため)。

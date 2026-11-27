@@ -416,6 +416,31 @@ describe('診断ログ', () => {
     expect(second.logSink.text()).toMatch(/\[ERROR\] シリアルポートが予期せず閉じられました/)
   })
 
+  it('異常を書き出したら AppState に記録し、コンソールで案内する(連続しても案内は 1 回)', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    await flush()
+    transport.queueResponse('error:20\r\n')
+    transport.queueResponse('error:22\r\n')
+
+    handlers.sendCommand('G5 X1')
+    handlers.sendCommand('G5 X2')
+    await flush()
+
+    const { diagnostics, console: c } = state.getState()
+    expect(diagnostics.incidentCount).toBe(2)
+    expect(diagnostics.lastIncident?.summary).toMatch(/^error:22 /)
+    expect(c.lines.filter((l) => l.text.includes('診断ログに記録しました'))).toHaveLength(1)
+  })
+
+  it('getDiagnosticLog はログの末尾を返す', async () => {
+    const { handlers } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    const content = handlers.getDiagnosticLog()
+    expect(content.path).toBeNull() // テストはメモリの出力先
+    expect(content.text).toContain('接続: /dev/mock-grbl @ 115200')
+  })
+
   it('画面側から報告されたエラーを書く', () => {
     const { handlers, logSink } = setup()
     handlers.reportClientError('pendant vue @ /pendant', 'TypeError: x is undefined', 'at Foo.vue:1')

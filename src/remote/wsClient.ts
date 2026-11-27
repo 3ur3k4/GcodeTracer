@@ -12,6 +12,7 @@
 import {
   WS_CLOSE_UNAUTHORIZED,
   type AppState,
+  type DiagnosticLogContent,
   type JobLines,
   type PortInfo,
   type WsClientMessage,
@@ -23,7 +24,7 @@ const REQUEST_TIMEOUT_MS = 5000
 const RECONNECT_DELAY_MS = 1000
 
 /** requestId で相関させる request/response(Electron の invoke 相当)のチャンネル。 */
-type RequestChannel = 'listPorts' | 'jobLines'
+type RequestChannel = 'listPorts' | 'jobLines' | 'diagnosticLog'
 
 interface PendingRequest {
   resolve: (payload: unknown) => void
@@ -97,7 +98,7 @@ export function createWsApi(url: string): GcodeTracerApi {
     } else if (message.channel === 'stateChanged') {
       lastState = message.payload
       for (const listener of stateListeners) listener(message.payload)
-    } else if (message.channel === 'listPorts' || message.channel === 'jobLines') {
+    } else if (message.channel === 'listPorts' || message.channel === 'jobLines' || message.channel === 'diagnosticLog') {
       const request = pending.get(message.requestId)
       if (request) {
         clearTimeout(request.timer)
@@ -121,13 +122,13 @@ export function createWsApi(url: string): GcodeTracerApi {
   }
 
   /** requestId 付きの単発問い合わせ。応答が来るまで(またはタイムアウトまで)待つ。 */
-  function request<T>(channel: RequestChannel): Promise<T> {
+  function request<T>(channel: RequestChannel, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
     const requestId = `${channel}-${++requestCounter}`
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
         pending.delete(requestId)
         reject(new Error(`サーバへの問い合わせ(${channel})がタイムアウトしました`))
-      }, REQUEST_TIMEOUT_MS)
+      }, timeoutMs)
       pending.set(requestId, { resolve: resolve as (payload: unknown) => void, reject, timer })
       send({ channel, requestId })
     })
@@ -158,6 +159,10 @@ export function createWsApi(url: string): GcodeTracerApi {
     // ロード済みジョブの本文(設計書 §14.7)。ファイルを読み込んでいないクライアントもこれで軌跡を描ける。
     getJobLines() {
       return request<JobLines>('jobLines')
+    },
+    // 診断ログの末尾(最大 2MB)。回線の遅い端末でも取り切れるよう、待ち時間を長めに取る。
+    getDiagnosticLog() {
+      return request<DiagnosticLogContent>('diagnosticLog', 30_000)
     },
     // フルスクリーン切替は Electron ウィンドウ機能。ブラウザでは非対応(no-op / 発火しない)。
     onFullscreen() {

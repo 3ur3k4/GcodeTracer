@@ -2,7 +2,7 @@
  * window.api(preloadが公開する唯一の境界)の薄いラッパー。
  * コンポーネントはここを経由してのみMainへ操作をdispatchする(シリアル生データへの直接アクセスは行わない)。
  */
-import type { AppState, JobLines, PortInfo, RendererToMainMessage } from '@shared/ipcContract'
+import type { AppState, DiagnosticLogContent, JobLines, PortInfo, RendererToMainMessage } from '@shared/ipcContract'
 
 function dispatch(message: RendererToMainMessage): void {
   window.api.dispatch(message)
@@ -19,6 +19,10 @@ export function useIpc() {
     // ロード済みジョブの本文(設計書 §14.7)。状態pushには乗らないため要求して取得する。
     getJobLines(): Promise<JobLines> {
       return window.api.getJobLines()
+    },
+    // 診断ログの末尾。状態pushには乗らないため要求して取得する。
+    getDiagnosticLog(): Promise<DiagnosticLogContent> {
+      return window.api.getDiagnosticLog()
     },
     connect(path: string, baudRate: number): void {
       dispatch({ type: 'connect', path, baudRate })

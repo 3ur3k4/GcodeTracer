@@ -51,7 +51,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 `shared/ipcContract.ts` has zero Node/Electron dependency and is imported by all three processes (main/preload/renderer). It defines:
 - `rendererToMainMessageSchema` (zod discriminated union) — every user action dispatched from the renderer.
 - `appStateSchema` / `AppState` — the single pushed state shape (`connection`, `grbl`, `job`, `osc`, `console`).
-- `IPC_CHANNELS` — the channel names (`dispatch`, `stateChanged`, `listPorts`, `jobLines`) used by `preload.ts`/`gateway.ts`. `listPorts` and `jobLines` are `invoke`-style request/response outside the push channel: the former isn't machine state, the latter is too large to broadcast at push rate.
+- `IPC_CHANNELS` — the channel names (`dispatch`, `stateChanged`, `listPorts`, `jobLines`, `diagnosticLog`) used by `preload.ts`/`gateway.ts`. `listPorts`, `jobLines` and `diagnosticLog` are `invoke`-style request/response outside the push channel: the first isn't machine state, the others are too large to broadcast at push rate. Over WS they ride the authenticated socket, so no separate HTTP download endpoint (and no access key in a URL) is needed.
 
 When adding a new renderer→main action, add a variant to `rendererToMainMessageSchema`, a handler in `GatewayHandlers` (`electron/ipc/gateway.ts`), a wiring entry in `electron/app.ts`, and a wrapper method in `src/composables/useIpc.ts` — components should never call `window.api` directly.
 
@@ -73,6 +73,7 @@ Current display settings stored in `localStorage`:
 | Composable | Key | Description |
 |---|---|---|
 | `useDisplayCalibration` | `display.calibrationFactor` | Physical-size correction multiplier for the Visualizer (1.0 = CSS-standard 96 dpi) |
+| `useDiagnostics` | `display.diagnosticsSeenAt` | Timestamp of the last diagnostic incident this device has seen (drives the unseen-incident dot on the settings/menu button). The incidents themselves live in `AppState.diagnostics` |
 
 ## Testing
 

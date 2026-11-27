@@ -136,6 +136,37 @@ describe('DiagnosticLog: 時系列', () => {
   })
 })
 
+describe('DiagnosticLog: 異常の通知と末尾の取得', () => {
+  it('詳細を書き出すたびに、原因の要約を添えて通知する', () => {
+    const { log, state } = setup()
+    const incidents: string[] = []
+    log.onIncident((s) => incidents.push(s))
+
+    state.appendAckError('行3: G1 X1', 20)
+    log.recordRx({ type: 'welcome', raw: 'Grbl 1.1h' })
+    log.error('ポートが閉じました', new Error('x'))
+    log.info('ただの記録')
+
+    expect(incidents).toHaveLength(3)
+    expect(incidents[0]).toMatch(/^行3: G1 X1 → error:20 /)
+    expect(incidents[1]).toBe('GRBL が予期せず再起動しました')
+    expect(incidents[2]).toBe('ポートが閉じました')
+  })
+
+  it('readTail は上限を超えた古い側を行単位で切り捨てる', () => {
+    const { log } = setup()
+    for (let i = 0; i < 50; i++) log.info(`記録 ${i}`)
+    const all = log.readTail(1_000_000)
+    expect(all.truncated).toBe(false)
+
+    const part = log.readTail(200)
+    expect(part.truncated).toBe(true)
+    expect(Buffer.byteLength(part.text)).toBeLessThanOrEqual(200)
+    expect(part.text).toMatch(/^\d{4}-/) // 途中で切れた行から始まらない
+    expect(part.text).toContain('記録 49')
+  })
+})
+
 describe('withErrorLogging', () => {
   it('同期・非同期どちらの例外もスタック付きで記録し、そのまま投げ直す', async () => {
     const { sink, log } = setup()
@@ -181,6 +212,16 @@ describe('createFileSink', () => {
     expect(fs.readFileSync(`${file}.1`, 'utf8')).toBe('cccccccc\n')
     expect(fs.readFileSync(`${file}.2`, 'utf8')).toBe('bbbbbbbb\n')
     expect(fs.existsSync(`${file}.3`)).toBe(false)
+  })
+
+  it('readTail は 1 つ前の世代も連結して返す(ローテーション直後の異常を取りこぼさない)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gt-log-'))
+    dirs.push(dir)
+    const sink = createFileSink(dir, { maxBytes: 10, maxFiles: 3 })
+    sink.append('old-line\n')
+    sink.append('new-line\n')
+
+    expect(sink.readTail(1000)).toEqual({ text: 'old-line\nnew-line\n', truncated: false })
   })
 
   it('書けない場所でも例外を投げず、1 度だけ通知する', () => {

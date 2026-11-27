@@ -7,6 +7,7 @@ import { BASE_PX_PER_MM, useDisplayCalibration } from '@/composables/useDisplayC
 import { RefreshCw, X } from '@lucide/vue'
 import type { PortInfo } from '@shared/ipcContract'
 import AppSelect from '@/components/AppSelect.vue'
+import DiagnosticsPanel from '@/components/DiagnosticsPanel.vue'
 
 defineEmits<{ close: [] }>()
 
@@ -191,6 +192,11 @@ onMounted(refreshPorts)
           <button class="resetButton" @click="handleResetCalibration">リセット</button>
         </div>
         <span class="calStatus">補正係数：×{{ calibrationFactor.toFixed(3) }}</span>
+      </section>
+
+      <section class="column">
+        <h3 class="columnTitle">診断ログ</h3>
+        <DiagnosticsPanel />
       </section>
 
       <section class="column">

@@ -183,6 +183,12 @@ export class WsGateway implements Gateway {
       this.sendTo(socket, { channel: 'jobLines', requestId: message.requestId, payload: this.handlers.getJobLines() })
       return
     }
+    if (message.channel === 'diagnosticLog') {
+      // 診断ログも読み取り専用。認証済みの接続(アクセスキー照合済み)にだけ届くため、
+      // HTTP の取得口を別に設けてキーを URL に載せる必要がない。
+      this.sendTo(socket, { channel: 'diagnosticLog', requestId: message.requestId, payload: this.handlers.getDiagnosticLog() })
+      return
+    }
     // channel === 'dispatch': payload は wsClientMessageSchema 内で rendererToMainMessageSchema により検証済み。
     this.handleDispatch(socket, message.payload)
   }

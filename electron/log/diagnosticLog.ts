@@ -24,6 +24,17 @@ export interface LogSink {
   append(text: string): void
   /** 人に案内する保存先(ファイルなら絶対パス)。 */
   readonly location: string | null
+  /** 末尾 maxBytes 分を返す(画面からのダウンロード用)。超えた分は古い側を行単位で切り捨てる。 */
+  readTail(maxBytes: number): { text: string; truncated: boolean }
+}
+
+function tail(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  const buf = Buffer.from(text, 'utf8')
+  if (buf.length <= maxBytes) return { text, truncated: false }
+  const cut = buf.subarray(buf.length - maxBytes).toString('utf8')
+  // 途中で切れた先頭の 1 行(と、マルチバイト文字の切れ端)は捨てる
+  const nl = cut.indexOf('\n')
+  return { text: nl >= 0 ? cut.slice(nl + 1) : cut, truncated: true }
 }
 
 export interface FileSinkOptions {
@@ -59,6 +70,17 @@ export function createFileSink(
 
   return {
     location: filePath,
+    readTail(maxBytes) {
+      // ローテーション直後は異常の記録が 1 つ前の世代に入っている可能性があるため、.1 も連結する。
+      const read = (p: string) => {
+        try {
+          return fs.readFileSync(p, 'utf8')
+        } catch {
+          return ''
+        }
+      }
+      return tail(read(`${filePath}.1`) + read(filePath), maxBytes)
+    },
     append(text) {
       if (failed) return
       try {
@@ -83,6 +105,7 @@ export function createMemorySink(): LogSink & { text(): string } {
   let buffer = ''
   return {
     location: null,
+    readTail: (maxBytes) => tail(buffer, maxBytes),
     append(text) {
       buffer += text
     },
@@ -192,6 +215,7 @@ export class DiagnosticLog {
   /** 次に届く welcome は想定内(ポートを開いた直後・ソフトリセット直後)。 */
   private expectWelcome = false
 
+  private incidentListeners = new Set<(summary: string) => void>()
   private latest: AppState | null = null
   private lastConsoleId = 0
   private clientErrorWindow: number[] = []
@@ -208,6 +232,20 @@ export class DiagnosticLog {
     return this.sink.location
   }
 
+  /**
+   * 異常の詳細(状況・直前の通信)を書き出すたびに呼ばれる。summary は原因の 1 行要約。
+   * 状態の購読(attach)の最中にも呼ばれうるため、受け手は state への書き込みを同期で行わないこと。
+   */
+  onIncident(listener: (summary: string) => void): () => void {
+    this.incidentListeners.add(listener)
+    return () => this.incidentListeners.delete(listener)
+  }
+
+  /** 画面からのダウンロード用に、ログの末尾を返す。 */
+  readTail(maxBytes = 2 * 1024 * 1024): { path: string | null; text: string; truncated: boolean } {
+    return { path: this.sink.location, ...this.sink.readTail(maxBytes) }
+  }
+
   // --- 時系列 -------------------------------------------------------------
 
   info(message: string): void {
@@ -221,7 +259,7 @@ export class DiagnosticLog {
   /** 例外・異常。スタックと、その時点の機械状態・直前の通信も書き出す。 */
   error(message: string, err?: unknown): void {
     this.write('ERROR', err === undefined ? message : `${message}\n${describeError(err)}`)
-    this.dumpContext()
+    this.dumpContext(message)
   }
 
   /**
@@ -268,7 +306,7 @@ export class DiagnosticLog {
         // ソフトリセットを送っていないのに起動メッセージが来た = GRBL 自身が再起動した
         // (電源の瞬断・ノイズ・USB の再列挙・ウォッチドッグ等)。原因追跡で最も重要な手掛かりの 1 つ。
         this.write('WARN', `GRBL が予期せず再起動しました(ソフトリセット未送信で起動メッセージを受信): ${event.raw}`)
-        this.dumpContext()
+        this.dumpContext('GRBL が予期せず再起動しました')
       }
     }
   }
@@ -331,15 +369,15 @@ export class DiagnosticLog {
       this.info(next.job.fileName ? `ファイル読み込み: ${next.job.fileName}(${next.job.loadedLines} 行)` : 'ファイル破棄')
     }
 
-    let sawError = false
+    let firstError: string | null = null
     for (const line of next.console.lines) {
       if (line.id <= this.lastConsoleId) continue
       this.lastConsoleId = line.id
       const tag = line.isError ? 'エラー' : line.direction
       this.write(line.isError ? 'ERROR' : 'INFO', `[console ${tag}] ${visible(line.text)}`, line.timestamp)
-      if (line.isError) sawError = true
+      if (line.isError && firstError === null) firstError = line.text
     }
-    if (sawError) this.dumpContext()
+    if (firstError !== null) this.dumpContext(firstError)
   }
 
   // --- 内部 -----------------------------------------------------------------
@@ -351,7 +389,7 @@ export class DiagnosticLog {
   }
 
   /** その時点の機械状態と、前回のダンプ以降の通信を書き出す。 */
-  private dumpContext(): void {
+  private dumpContext(reason: string): void {
     const unseen = this.trafficSeq - this.dumpedSeq
     const fresh = Math.min(unseen, this.traffic.length)
     const entries = this.traffic.slice(this.traffic.length - fresh)
@@ -369,6 +407,7 @@ export class DiagnosticLog {
     }
     out.push('--------------')
     this.sink.append(out.join('\n') + '\n')
+    for (const listener of this.incidentListeners) listener(reason)
   }
 
   private write(level: Level, message: string, at: number = this.now()): void {

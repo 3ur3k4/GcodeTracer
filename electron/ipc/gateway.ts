@@ -39,6 +39,7 @@ export class IpcGateway implements Gateway {
     ipcMain.handle(IPC_CHANNELS.listPorts, () => this.handlers.listPorts())
     // ロード済みジョブの本文は状態pushに乗せず、要求時に1回だけ返す(設計書 §14.7)。
     ipcMain.handle(IPC_CHANNELS.jobLines, () => this.handlers.getJobLines())
+    ipcMain.handle(IPC_CHANNELS.diagnosticLog, () => this.handlers.getDiagnosticLog())
     // Electron は単一ローカルクライアント。制御権を自動付与し、常に「自分が制御中」とする(設計書 §8)。
     this.state.setControlHolder(LOCAL_CONTROL_ID)
     this.unsubscribeState = this.state.onChange((state) => this.push.schedule(state))
@@ -49,6 +50,7 @@ export class IpcGateway implements Gateway {
     ipcMain.removeListener(IPC_CHANNELS.dispatch, this.onDispatch)
     ipcMain.removeHandler(IPC_CHANNELS.listPorts)
     ipcMain.removeHandler(IPC_CHANNELS.jobLines)
+    ipcMain.removeHandler(IPC_CHANNELS.diagnosticLog)
     this.unsubscribeState?.()
     this.unsubscribeState = null
     this.push.stop()

@@ -6,7 +6,7 @@
  * ここが持つのは帯の組み立てと、確認シート・未接続オーバーレイ・制御権の自動解放。
  * 操作可否の判定は usePendantGate に、描画は toolPathRenderer に委ねる。
  */
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
 import { useGcodeFileStore } from '@/stores/gcodeFileStore'
@@ -19,6 +19,8 @@ import PendantLineContext from '@/pendant/components/PendantLineContext.vue'
 import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
 import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
+import DiagnosticsPanel from '@/components/DiagnosticsPanel.vue'
+import { useDiagnostics } from '@/composables/useDiagnostics'
 import { FolderOpen, ListOrdered, Spline, WifiOff } from '@lucide/vue'
 
 type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step'
@@ -30,6 +32,16 @@ const gate = usePendantGate()
 const { centerTab, jogStep } = usePendantSettings()
 
 const sheet = ref<SheetKind | null>(null)
+const diagnostics = useDiagnostics()
+// メニューを開いた時点で未確認の異常があれば、診断ログの欄を開いた状態で見せる。
+// 表示すると確認済みになり hasUnseen は false に戻るため、開閉は開いた時点の値で固定する。
+const diagnosticsExpanded = ref(false)
+watch(
+  () => sheet.value === 'menu',
+  (isMenu) => {
+    if (isMenu) diagnosticsExpanded.value = diagnostics.hasUnseen.value
+  },
+)
 const showMpos = ref(false)
 
 let disposeInit: (() => void) | null = null
@@ -208,6 +220,13 @@ function runFromMenu(action: () => void): void {
         >
           ソフトリセット (Ctrl-X)
         </button>
+        <details class="diagnosticsBlock" :open="diagnosticsExpanded">
+          <summary class="diagnosticsSummary">
+            診断ログ
+            <span v-if="diagnosticsExpanded" class="diagnosticsBadge">新しい異常</span>
+          </summary>
+          <DiagnosticsPanel />
+        </details>
         <!-- スマホでもフル UI を見たい場合の逃げ道(自動リダイレクトを抑止する / §1.1) -->
         <a class="sheetLink" href="/?desktop=1">PC 用 UI を開く</a>
       </div>
@@ -432,6 +451,30 @@ function runFromMenu(action: () => void): void {
 }
 .sheetButton.wide {
   flex: 1;
+}
+.diagnosticsBlock {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-3);
+}
+.diagnosticsBlock[open] {
+  padding-bottom: var(--space-3);
+}
+.diagnosticsSummary {
+  min-height: 48px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 15px;
+  color: var(--tp);
+  cursor: pointer;
+}
+.diagnosticsBadge {
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background-color: var(--danger);
+  color: var(--surface);
 }
 .sheetLink {
   min-height: 44px;

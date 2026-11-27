@@ -5,6 +5,7 @@
  */
 import {
   rendererToMainMessageSchema,
+  type DiagnosticLogContent,
   type JobLines,
   type PortInfo,
   type RendererToMainMessage,
@@ -49,6 +50,8 @@ export interface GatewayHandlers {
   listPorts(): Promise<PortInfo[]>
   /** ロード済みジョブの本文。状態pushに載せない大きなデータを要求時に1回だけ返す。 */
   getJobLines(): JobLines
+  /** 診断ログの末尾。読み取り専用で、制御権に関わらず返す。 */
+  getDiagnosticLog(): DiagnosticLogContent
 }
 
 export type ParseResult =

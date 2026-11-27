@@ -7,6 +7,7 @@ import { useControl } from '@/composables/useControl'
 import { FileCode2, FolderOpen, Home, Lock, LockOpen, Pause, Play, Settings, Square, TriangleAlert, X } from '@lucide/vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import ControlChip from '@/components/ControlChip.vue'
+import { useDiagnostics } from '@/composables/useDiagnostics'
 
 defineProps<{ gcodeTextPanelOpen: boolean }>()
 defineEmits<{ 'toggle-settings': []; 'toggle-gcode-panel': [] }>()
@@ -30,6 +31,8 @@ const isRemote = computed(() => control.isRemote.value)
 // (サーバ側・wsClient 側でも破棄されるが UI で明示)。Electron では常に true。
 const canOperate = control.canOperate
 const fileInput = ref<HTMLInputElement | null>(null)
+// 未確認の異常記録があれば設定ボタンに印を付ける(設定の「診断ログ」を開くと消える)。
+const diagnostics = useDiagnostics()
 
 // 実行可否はサーバのロード済みジョブ(job.loadedLines)で判定する。ローカルの表示用コピーではなく
 // 「サーバに登録されているか」が実行の前提だから(設計書 §14.7)。
@@ -208,9 +211,14 @@ function stop(): void {
       <span class="progressLabel">{{ Math.round(progressPercent * 100) }}% ({{ store.job.currentLine }} / {{ store.job.totalLines }})</span>
     </div>
 
-    <AppTooltip text="設定">
-      <button class="iconButton settingsButton" aria-label="設定" @click="$emit('toggle-settings')">
+    <AppTooltip :text="diagnostics.hasUnseen.value ? '設定(診断ログに未確認の異常があります)' : '設定'">
+      <button
+        class="iconButton settingsButton"
+        :aria-label="diagnostics.hasUnseen.value ? '設定(診断ログに未確認の異常があります)' : '設定'"
+        @click="$emit('toggle-settings')"
+      >
         <Settings :size="17" :stroke-width="1.75" />
+        <span v-if="diagnostics.hasUnseen.value" class="unseenDot" />
       </button>
     </AppTooltip>
   </header>
@@ -274,6 +282,16 @@ function stop(): void {
 .iconButton:disabled {
   opacity: 0.3;
   pointer-events: none;
+}
+.unseenDot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--danger);
+  box-shadow: 0 0 0 2px var(--surface);
 }
 .runButton {
   background-color: var(--accent);
@@ -346,6 +364,7 @@ function stop(): void {
   white-space: nowrap;
 }
 .settingsButton {
+  position: relative;
   margin-left: var(--space-1);
   border-color: transparent;
   color: var(--ts);

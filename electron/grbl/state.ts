@@ -67,6 +67,22 @@ export class GrblState {
     this.notify()
   }
 
+  /** 診断ログの保存先(起動時に 1 度だけ設定する)。 */
+  setDiagnosticsLocation(logPath: string | null): void {
+    this.state.diagnostics = { ...this.state.diagnostics, logPath }
+    this.notify()
+  }
+
+  /** 診断ログへ異常の詳細を書き出したことを記録する(画面への案内用)。 */
+  recordIncident(summary: string, at: number = Date.now()): void {
+    this.state.diagnostics = {
+      ...this.state.diagnostics,
+      incidentCount: this.state.diagnostics.incidentCount + 1,
+      lastIncident: { at, summary },
+    }
+    this.notify()
+  }
+
   getControlHolder(): string | null {
     return this.state.control.holderId
   }
