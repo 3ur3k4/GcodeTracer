@@ -216,6 +216,7 @@ export class DiagnosticLog {
   private expectWelcome = false
 
   private incidentListeners = new Set<(summary: string) => void>()
+  private repeated = new Map<string, { loggedAt: number; suppressed: number }>()
   private latest: AppState | null = null
   private lastConsoleId = 0
   private clientErrorWindow: number[] = []
@@ -256,17 +257,50 @@ export class DiagnosticLog {
     this.write('WARN', message)
   }
 
-  /** 例外・異常。スタックと、その時点の機械状態・直前の通信も書き出す。 */
-  error(message: string, err?: unknown): void {
+  /**
+   * 例外・異常。スタックを書き、画面へ異常として知らせる(onIncident)。
+   * context: その時点の機械状態・直前の通信も書き出すか(既定 true)。設定ファイルの失敗など、
+   * シリアルの通信と関係しない異常では false にする(無関係な通信でログを埋めない)。
+   */
+  error(message: string, err?: unknown, options: { context?: boolean } = {}): void {
     this.write('ERROR', err === undefined ? message : `${message}\n${describeError(err)}`)
-    this.dumpContext(message)
+    if (options.context ?? true) this.dumpContext(message)
+    else this.notifyIncident(message)
+  }
+
+  /**
+   * 同じ原因で繰り返し起きうるエラー(OSC の送信先不正・不正なアクセスの連続など)。key ごとに
+   * windowMs に 1 回だけ記録・通知し、その間の発生は数えるだけにする。次に記録するときに省略した回数を添える。
+   * level 'warn' は記録だけで、画面へ異常として知らせない。
+   */
+  repeatedError(
+    key: string,
+    message: string,
+    err?: unknown,
+    options: { level?: 'error' | 'warn'; windowMs?: number; context?: boolean } = {},
+  ): void {
+    const t = this.now()
+    const windowMs = options.windowMs ?? 60_000
+    const entry = this.repeated.get(key)
+    if (entry && t - entry.loggedAt < windowMs) {
+      entry.suppressed += 1
+      return
+    }
+    const note = entry && entry.suppressed > 0 ? `(前回の記録以降、同じ種類のエラーを ${entry.suppressed} 回省略)` : ''
+    this.repeated.set(key, { loggedAt: t, suppressed: 0 })
+    const text = `${message}${note}`
+    if ((options.level ?? 'error') === 'warn') {
+      this.write('WARN', err === undefined ? text : `${text}\n${describeError(err)}`)
+    } else {
+      this.error(text, err, { context: options.context ?? false })
+    }
   }
 
   /**
    * Renderer(ブラウザ/Electron の画面)で起きた例外。壊れたクライアントが同じ例外を高頻度で投げても
    * ログが埋まらないよう、1 分あたりの件数を制限する。
    */
-  clientError(source: string, message: string, stack?: string): void {
+  clientError(source: string, message: string, stack?: string, level: 'error' | 'warn' = 'error'): void {
     const t = this.now()
     this.clientErrorWindow = this.clientErrorWindow.filter((s) => t - s < 60_000)
     if (this.clientErrorWindow.length >= this.clientErrorsPerMinute) {
@@ -277,7 +311,10 @@ export class DiagnosticLog {
     const suppressed = this.clientErrorsSuppressed
     this.clientErrorsSuppressed = 0
     const note = suppressed > 0 ? `\n(この前に上限超過で ${suppressed} 件を省略)` : ''
-    this.write('ERROR', `画面側のエラー(${source}): ${message}${stack ? `\n${stack}` : ''}${note}`)
+    const label = level === 'error' ? '画面側のエラー' : '画面側の警告'
+    this.write(level === 'error' ? 'ERROR' : 'WARN', `${label}(${source}): ${message}${stack ? `\n${stack}` : ''}${note}`)
+    // 画面側の例外も異常として知らせる。直前の通信も添える(操作の直後に画面が壊れた等の手掛かりになる)。
+    if (level === 'error') this.dumpContext(`${label}: ${message}`)
   }
 
   // --- 直前の通信 -----------------------------------------------------------
@@ -325,6 +362,7 @@ export class DiagnosticLog {
       isOpen: () => transport.isOpen(),
       onData: (listener) => transport.onData(listener),
       onClose: (listener) => transport.onClose(listener),
+      onError: (listener) => transport.onError(listener),
       write: (data) => {
         this.recordTx(data)
         transport.write(data)
@@ -407,6 +445,10 @@ export class DiagnosticLog {
     }
     out.push('--------------')
     this.sink.append(out.join('\n') + '\n')
+    this.notifyIncident(reason)
+  }
+
+  private notifyIncident(reason: string): void {
     for (const listener of this.incidentListeners) listener(reason)
   }
 

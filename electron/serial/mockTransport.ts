@@ -15,6 +15,7 @@ export class MockTransport implements Transport {
   private open_ = false
   private dataListeners: Array<(chunk: string) => void> = []
   private closeListeners: Array<() => void> = []
+  private errorListeners: Array<(err: Error) => void> = []
   private queuedResponses: string[] = []
   /** writeされた生データの履歴(テストでのアサーション用) */
   readonly writes: string[] = []
@@ -48,6 +49,15 @@ export class MockTransport implements Transport {
 
   onClose(listener: () => void): void {
     this.closeListeners.push(listener)
+  }
+
+  onError(listener: (err: Error) => void): void {
+    this.errorListeners.push(listener)
+  }
+
+  /** ポートのエラーをシミュレートする(EIO 等) */
+  emitError(err: Error): void {
+    for (const listener of this.errorListeners) listener(err)
   }
 
   /** 次に届く応答を1件先頭に積む(例: 'error:2\r\n')。通常コマンド1件につき1回消費される。 */

@@ -36,8 +36,6 @@ export function createApp(deps: AppDeps): App {
   const state = new GrblState()
   const log = deps.diagnosticLog
   log.info('起動')
-  // 保存済みの設定を、クライアントへ最初の状態を push する前に反映する。
-  state.setJobSettings(deps.settingsStore.load().jobSettings)
   const detachLog = log.attach(state)
   state.setDiagnosticsLocation(log.location)
   if (log.location) state.appendConsoleLine('info', `診断ログの保存先: ${log.location}`)
@@ -54,10 +52,14 @@ export function createApp(deps: AppDeps): App {
       state.recordIncident(summary, now)
       if (now - lastIncidentNoticeAt < INCIDENT_NOTICE_INTERVAL_MS) return
       lastIncidentNoticeAt = now
-      state.appendConsoleLine('info', '詳細(直前の通信・機械状態)を診断ログに記録しました。設定(ペンダントはメニュー)の「診断ログ」から確認できます')
+      state.appendConsoleLine('info', '異常の詳細を診断ログに記録しました。設定(ペンダントはメニュー)の「診断ログ」から確認できます')
     })
   })
-  const oscBridge = new OscBridge(state)
+  // 保存済みの設定を、クライアントへ最初の状態を push する前に反映する。読み込みの失敗も画面へ知らせられるよう、
+  // 異常の通知を登録した後で読む。
+  state.setJobSettings(deps.settingsStore.load().jobSettings)
+  // OSC は座標が変わるたびに送るため、送信先不正などのエラーが連続しうる。1 分に 1 回だけ記録・通知する。
+  const oscBridge = new OscBridge(state, (err) => log.repeatedError('osc', 'OSC の送信でエラーが発生しました', err))
   oscBridge.start()
   // ロード済みジョブは接続のライフサイクルから独立している(切断・再接続で失われない / 設計書 §14.7)。
   const loadedJob = new LoadedJob()
@@ -185,6 +187,15 @@ export function createApp(deps: AppDeps): App {
           }
         }
       })
+      // ポートのエラー(EIO・書き込み失敗など)。切断に至る前触れであることが多いので直前の通信も残す。
+      // 同じ原因で続けて出ることがあるため、数秒に 1 回へ間引く。
+      t.onError((err) => {
+        if (transport !== t) return
+        log.repeatedError(`serial:${path}`, `シリアルポートでエラーが発生しました(${path})`, err, {
+          windowMs: 5_000,
+          context: true,
+        })
+      })
       t.onClose(() => {
         // disconnect() は先に teardownConnection するため、ここで transport が現役なら利用者の操作ではない
         // (USB の抜け・ケーブル不良・ボードの電源断など)。
@@ -267,8 +278,8 @@ export function createApp(deps: AppDeps): App {
       enqueueLogged('$X')
     },
 
-    reportClientError(source, message, stack) {
-      log.clientError(source, message, stack)
+    reportClientError(source, message, stack, level) {
+      log.clientError(source, message, stack, level)
     },
 
     softReset() {

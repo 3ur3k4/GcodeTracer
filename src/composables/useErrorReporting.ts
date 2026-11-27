@@ -16,6 +16,19 @@ function describe(value: unknown): { message: string; stack?: string } {
   }
 }
 
+/**
+ * 画面側で握りつぶしてよいが痕跡は残したいエラー(取得の失敗を次回に再試行する等)を記録する。
+ * 異常としては知らせない(記録のみ)。
+ */
+export function reportClientWarning(source: string, value: unknown): void {
+  try {
+    const { message, stack } = describe(value)
+    useIpc().reportClientError(`${source} @ ${window.location.pathname}`, message, stack, 'warn')
+  } catch {
+    // 報告できなくても画面の動作には影響させない
+  }
+}
+
 export function installErrorReporting(app: App, view: string): void {
   const ipc = useIpc()
   let reporting = false

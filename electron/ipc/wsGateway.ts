@@ -42,6 +42,11 @@ export interface WsGatewayOptions {
   pushIntervalMs?: number
   /** ハートビート(ping)の周期。 */
   heartbeatIntervalMs?: number
+  /**
+   * アクセスキー不一致で接続を拒否したときの通知(診断ログ用)。拒否された側の画面には理由が届かない
+   * (接続自体が成立しない)ため、サーバ側で残す。公開入口では連続しうるので間引きは受け手に任せる。
+   */
+  onUnauthorized?: (remoteAddress: string | undefined) => void
 }
 
 /** 接続を受け付ける入口。入口ごとにアクセスキーの要否が決まる。 */
@@ -68,6 +73,7 @@ export class WsGateway implements Gateway {
   // 直前の ping に対してまだ何も返してこないソケット。次の周期でも残っていれば切断扱いにする。
   private readonly awaitingPong = new Set<WebSocket>()
   private readonly heartbeatIntervalMs: number
+  private readonly onUnauthorized: (remoteAddress: string | undefined) => void
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
 
   private unsubscribeState: (() => void) | null = null
@@ -90,6 +96,7 @@ export class WsGateway implements Gateway {
     this.state = state
     this.handlers = handlers
     this.heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS
+    this.onUnauthorized = options.onUnauthorized ?? (() => {})
     this.push = new StatePushThrottle(pushIntervalMs, (s) =>
       this.broadcast({ channel: 'stateChanged', payload: s }),
     )
@@ -130,6 +137,7 @@ export class WsGateway implements Gateway {
 
   private onConnection(socket: WebSocket, keyDigest: Buffer | null, req?: IncomingMessage): void {
     if (!isAuthorized(keyDigest, req)) {
+      this.onUnauthorized(req?.socket?.remoteAddress)
       socket.close(WS_CLOSE_UNAUTHORIZED, 'unauthorized')
       return
     }

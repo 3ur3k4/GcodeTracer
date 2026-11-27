@@ -81,12 +81,14 @@ export function useIpc() {
       dispatch({ type: 'update-job-settings', returnToOriginOnComplete })
     },
     // 画面側の例外を Main の診断ログへ送る。長さは契約の上限に合わせて切り詰める(超えると検証で破棄される)。
-    reportClientError(source: string, message: string, stack?: string): void {
+    // level 'warn' は記録だけ(画面へ異常として知らせない)。
+    reportClientError(source: string, message: string, stack?: string, level: 'error' | 'warn' = 'error'): void {
       dispatch({
         type: 'report-client-error',
         source: source.slice(0, 200),
         message: message.slice(0, 4000),
         stack: stack?.slice(0, 16000),
+        level,
       })
     },
     revealFile(filePath: string): void {

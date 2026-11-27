@@ -10,6 +10,7 @@
  * 同一の計算結果を共有し、gcodeToPath の二重呼び出しを防ぐ。
  */
 import { defineStore } from 'pinia'
+import { reportClientWarning } from '@/composables/useErrorReporting'
 import { computed, ref, watch } from 'vue'
 import { gcodeToPath } from '@/lib/gcodeToPath'
 import type { ToolPath } from '@/lib/gcodeToPath'
@@ -108,8 +109,10 @@ export const useGcodeFileStore = defineStore('gcodeFile', () => {
       resumeFromLine.value = 0
       previewActive.value = false
       previewLine.value = 0
-    } catch {
+    } catch (err) {
       // 取得に失敗しても状態pushは続くため、次にロード済みジョブが変化した時点で再試行される。
+      // 異常ではないが、軌跡が出ない等の不具合を追えるよう記録だけ残す。
+      reportClientWarning('gcodeFileStore.syncFromServer', err)
     } finally {
       syncing = false
       if (syncPending) {

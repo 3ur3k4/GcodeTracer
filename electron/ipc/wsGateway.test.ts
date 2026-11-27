@@ -197,12 +197,13 @@ describe('WsGateway 基本', () => {
     const socket = new FakeSocket()
     connect(socket)
 
-    socket.clientSend({
-      channel: 'dispatch',
-      payload: { type: 'report-client-error', source: 'pendant', message: 'boom' },
-    })
+    // level を省いた(古い画面の)報告も error として受け付ける
+    socket.emit(
+      'message',
+      JSON.stringify({ channel: 'dispatch', payload: { type: 'report-client-error', source: 'pendant', message: 'boom' } }),
+    )
     await Promise.resolve()
-    expect(handlers.reportClientError).toHaveBeenCalledWith('pendant', 'boom', undefined)
+    expect(handlers.reportClientError).toHaveBeenCalledWith('pendant', 'boom', undefined, 'error')
   })
 
   it('不正な dispatch ペイロードはスキーマ検証で拒否する', () => {
@@ -372,14 +373,14 @@ describe('WsGateway ハートビート', () => {
 describe('WsGateway アクセスキー', () => {
   const KEY = 'correct-horse-battery-staple'
 
-  function setupWithKey(handlers: GatewayHandlers) {
+  function setupWithKey(handlers: GatewayHandlers, onUnauthorized?: (addr: string | undefined) => void) {
     const state = new GrblState()
     const server = new FakeServer()
     const gateway = new WsGateway(
       [{ server: server as unknown as WebSocketServer, accessKey: KEY }],
       state,
       handlers,
-      { pushIntervalMs: 0 },
+      { pushIntervalMs: 0, onUnauthorized },
     )
     gateway.start()
     return { state, server, gateway }
@@ -399,6 +400,15 @@ describe('WsGateway アクセスキー', () => {
     expect(socket.sent).toEqual([])
     socket.clientSend({ channel: 'dispatch', payload: { type: 'acquire-control' } })
     expect(state.getControlHolder()).toBeNull()
+    gateway.stop()
+  })
+
+  it('拒否した接続は onUnauthorized で知らせる(拒否された画面には理由が届かないため)', () => {
+    const onUnauthorized = vi.fn()
+    const { server, gateway } = setupWithKey(makeHandlers(), onUnauthorized)
+    server.connect(new FakeSocket(), '/?key=wrong')
+    server.connect(new FakeSocket(), `/?key=${encodeURIComponent(KEY)}`)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
     gateway.stop()
   })
 

@@ -167,6 +167,57 @@ describe('DiagnosticLog: 異常の通知と末尾の取得', () => {
   })
 })
 
+describe('DiagnosticLog: 本体側のエラー', () => {
+  it('context: false の error は直前の通信を書かずに異常として知らせる', () => {
+    const { sink, log } = setup()
+    const incidents: string[] = []
+    log.onIncident((s) => incidents.push(s))
+    log.recordTx('G0 X1\n')
+
+    log.error('設定の保存に失敗しました', undefined, { context: false })
+
+    expect(sink.text()).toContain('[ERROR] 設定の保存に失敗しました')
+    expect(sink.text()).not.toContain('---- 状況 ----')
+    expect(incidents).toEqual(['設定の保存に失敗しました'])
+  })
+
+  it('repeatedError は窓の間 1 回だけ記録・通知し、次の記録で省略した回数を添える', () => {
+    let now = 0
+    const { sink, log } = setup({ now: () => now })
+    const incidents: string[] = []
+    log.onIncident((s) => incidents.push(s))
+
+    for (let i = 0; i < 5; i++) log.repeatedError('osc', 'OSC の送信でエラー', new Error('EINVAL'))
+    now = 60_000
+    log.repeatedError('osc', 'OSC の送信でエラー', new Error('EINVAL'))
+
+    expect(sink.text().match(/OSC の送信でエラー/g)).toHaveLength(2)
+    expect(sink.text()).toContain('同じ種類のエラーを 4 回省略')
+    expect(incidents).toHaveLength(2)
+  })
+
+  it('repeatedError の warn は記録だけで、異常として知らせない', () => {
+    const { sink, log } = setup()
+    const incidents: string[] = []
+    log.onIncident((s) => incidents.push(s))
+    log.repeatedError('ws', '拒否しました', undefined, { level: 'warn' })
+    expect(sink.text()).toContain('[WARN] 拒否しました')
+    expect(incidents).toEqual([])
+  })
+
+  it('画面側の error は異常として知らせ、warn は記録だけにする', () => {
+    const { sink, log } = setup()
+    const incidents: string[] = []
+    log.onIncident((s) => incidents.push(s))
+
+    log.clientError('main vue', 'TypeError: x')
+    log.clientError('gcodeFileStore', 'timeout', undefined, 'warn')
+
+    expect(incidents).toEqual(['画面側のエラー: TypeError: x'])
+    expect(sink.text()).toContain('[WARN] 画面側の警告(gcodeFileStore): timeout')
+  })
+})
+
 describe('withErrorLogging', () => {
   it('同期・非同期どちらの例外もスタック付きで記録し、そのまま投げ直す', async () => {
     const { sink, log } = setup()

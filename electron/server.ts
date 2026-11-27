@@ -40,6 +40,10 @@ const CONTENT_TYPES: Record<string, string> = {
   '.wasm': 'application/wasm',
 }
 
+// 診断ログは設定ファイルの読み込みより前に用意する(設定ファイルの誤りで起動できなかった理由も残すため)。
+// --list-ports のような単発コマンドでは作らない。
+let diagnosticLog: DiagnosticLog | null = null
+
 async function main(): Promise<void> {
   const args = parseCliArgs(process.argv.slice(2))
 
@@ -54,11 +58,13 @@ async function main(): Promise<void> {
     return
   }
 
+  const log = new DiagnosticLog(createFileSink(defaultLogDir(), {}, (message) => console.error(message)))
+  diagnosticLog = log
+  // 素の Node では未処理の reject も既定で異常終了する(uncaughtException に昇格)。その既定を変えずに記録だけする。
+  installProcessErrorLogging(log, { observeUnhandledRejection: false })
+
   const config = loadServerConfig(args)
   const settingsPath = defaultSettingsPath()
-  const diagnosticLog = new DiagnosticLog(createFileSink(defaultLogDir(), {}, (message) => console.error(message)))
-  // 素の Node では未処理の reject も既定で異常終了する(uncaughtException に昇格)。その既定を変えずに記録だけする。
-  installProcessErrorLogging(diagnosticLog, { observeUnhandledRejection: false })
 
   // 入口ごとに HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバを立てる。
   // port は tailnet/LAN 内専用、publicPort(任意)は Funnel 等の公開用でアクセスキー必須(設計書 §8)。
@@ -81,13 +87,22 @@ async function main(): Promise<void> {
       const entrances = publicListener
         ? [{ server: privateListener.wss }, { server: publicListener.wss, accessKey: config.accessKey }]
         : [{ server: privateListener.wss, accessKey: config.accessKey }]
-      return new WsGateway(entrances, state, handlers)
+      return new WsGateway(entrances, state, handlers, {
+        // 公開入口では総当たり・古いリンクの再試行で連続しうるため、1 分に 1 回へ間引く。異常としては知らせない。
+        onUnauthorized: (remoteAddress) =>
+          log.repeatedError('ws-unauthorized', `アクセスキーが一致しない接続を拒否しました(接続元: ${remoteAddress ?? '不明'})`, undefined, {
+            level: 'warn',
+          }),
+      })
     },
     createTransport: () => new SerialTransport(),
     // Finder で開くはリモートでは無意味(設計書 §6)。no-op を注入する。
     revealFile: () => {},
-    settingsStore: createFileSettingsStore(settingsPath, (message) => console.error(message)),
-    diagnosticLog,
+    settingsStore: createFileSettingsStore(settingsPath, (message) => {
+      console.error(message)
+      log.error(message, undefined, { context: false })
+    }),
+    diagnosticLog: log,
   })
 
   privateListener.httpServer.listen(config.port, config.host, () => {
@@ -102,13 +117,13 @@ async function main(): Promise<void> {
     }
     console.log(`  静的配信: ${RENDERER_DIST}`)
     console.log(`  設定の保存先: ${settingsPath}`)
-    console.log(`  診断ログ: ${diagnosticLog.location}`)
+    console.log(`  診断ログ: ${log.location}`)
     console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
   })
   publicListener?.httpServer.listen(config.publicPort, config.host)
 
   if (config.serial.autoConnect && handlersRef && stateRef) {
-    void autoConnect(handlersRef, stateRef, config.serial.baudRate)
+    void autoConnect(handlersRef, stateRef, config.serial.baudRate, log)
   }
 
   const shutdown = (signal: string): void => {
@@ -127,17 +142,24 @@ async function main(): Promise<void> {
  * 起動時に Arduino と判定できるポートがあれば接続する。接続はブラウザからの操作と同じ handlers.connect を通す
  * (シリアルへ触る第2経路を作らない)。見つからない・失敗した場合はログのみで、サーバは起動したまま。
  */
-async function autoConnect(handlers: GatewayHandlers, state: GrblState, baudRate: number): Promise<void> {
+async function autoConnect(
+  handlers: GatewayHandlers,
+  state: GrblState,
+  baudRate: number,
+  log: DiagnosticLog,
+): Promise<void> {
   let candidates
   try {
     candidates = findArduinoPorts(await handlers.listPorts())
   } catch (err) {
     console.error(`  自動接続: ポート一覧の取得に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
+    log.error('自動接続: ポート一覧の取得に失敗しました', err, { context: false })
     return
   }
   const target = candidates[0]
   if (!target) {
     console.log('  自動接続: Arduino が見つかりませんでした(ブラウザ UI から接続してください)')
+    log.warn('自動接続: Arduino が見つかりませんでした')
     return
   }
   if (candidates.length > 1) {
@@ -147,7 +169,9 @@ async function autoConnect(handlers: GatewayHandlers, state: GrblState, baudRate
   if (state.getState().connection.connected) {
     console.log(`  自動接続: ${target.path} @ ${baudRate} に接続しました`)
   } else {
+    // 失敗の理由(例外)は connect 側で診断ログへ記録済み。ここでは自動接続の文脈だけ残す。
     console.error(`  自動接続: ${target.path} への接続に失敗しました`)
+    log.warn(`自動接続: ${target.path} への接続に失敗しました`)
   }
 }
 
@@ -225,5 +249,6 @@ function sendText(res: http.ServerResponse, status: number, body: string): void 
 
 main().catch((err) => {
   console.error(`起動に失敗しました: ${err instanceof Error ? err.message : String(err)}`)
+  diagnosticLog?.error('起動に失敗しました', err, { context: false })
   process.exit(1)
 })

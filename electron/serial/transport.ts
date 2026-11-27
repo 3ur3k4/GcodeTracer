@@ -13,12 +13,15 @@ export interface Transport {
   isOpen(): boolean
   onData(listener: (chunk: string) => void): void
   onClose(listener: () => void): void
+  /** ポートのエラー(EIO 等)。中身を上位へ渡すだけで、接続断の扱いは close 側で行う。 */
+  onError(listener: (err: Error) => void): void
 }
 
 export class SerialTransport implements Transport {
   private port: SerialPort | null = null
   private dataListeners: Array<(chunk: string) => void> = []
   private closeListeners: Array<() => void> = []
+  private errorListeners: Array<(err: Error) => void> = []
 
   async list(): Promise<PortInfo[]> {
     const ports = await SerialPort.list()
@@ -43,8 +46,10 @@ export class SerialTransport implements Transport {
           this.port = null
           for (const listener of this.closeListeners) listener()
         })
-        port.on('error', () => {
-          // 接続断はcloseイベント側で扱う。ここでは握りつぶしてプロセス全体を落とさない。
+        port.on('error', (err: Error) => {
+          // 接続断は close イベント側で扱う。listener を必ず付けておくことでプロセス全体を落とさない。
+          // 中身(EIO・書き込み失敗など)は原因追跡に要るため上位へ渡す。
+          for (const listener of this.errorListeners) listener(err)
         })
         this.port = port
         resolve()
@@ -80,5 +85,9 @@ export class SerialTransport implements Transport {
 
   onClose(listener: () => void): void {
     this.closeListeners.push(listener)
+  }
+
+  onError(listener: (err: Error) => void): void {
+    this.errorListeners.push(listener)
   }
 }

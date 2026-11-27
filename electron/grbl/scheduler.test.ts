@@ -18,6 +18,7 @@ class RecordingTransport implements Transport {
   }
   onData(): void {}
   onClose(): void {}
+  onError(): void {}
 }
 
 describe('GrblScheduler character-counting', () => {

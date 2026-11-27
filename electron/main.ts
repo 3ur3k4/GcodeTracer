@@ -53,9 +53,10 @@ function createWindow(): void {
     createGateway: (state, handlers) => new IpcGateway(win!, state, handlers),
     createTransport: () => new SerialTransport(),
     revealFile: (filePath) => shell.showItemInFolder(filePath),
-    settingsStore: createFileSettingsStore(path.join(app.getPath('userData'), 'settings.json'), (message) =>
-      console.error(message),
-    ),
+    settingsStore: createFileSettingsStore(path.join(app.getPath('userData'), 'settings.json'), (message) => {
+      console.error(message)
+      getDiagnosticLog().error(message, undefined, { context: false })
+    }),
     diagnosticLog: getDiagnosticLog(),
   })
 

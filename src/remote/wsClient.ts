@@ -42,6 +42,11 @@ export function createWsApi(url: string): GcodeTracerApi {
   // 機械操作(dispatch)はここに入れない: 再接続後にまとめて届くと、押した時点とは状況が変わった後で
   // 機械が動く(切断中に連打したジョグが遅れて全部実行される等)。切断中の操作は破棄する。
   const outbox: string[] = []
+  // 切断中に起きた画面側のエラー報告。機械操作ではないため遅れて届いても害がなく、むしろ切断中の不具合こそ
+  // 追跡に要る。再接続時に送る。上限を超えたら古いものから捨て、捨てた件数を最後に添える。
+  const MAX_PENDING_REPORTS = 20
+  const pendingReports: string[] = []
+  let droppedReports = 0
   // 直近の状態スナップショット。遅れて購読した listener にも即座に届けるためキャッシュする。
   let lastState: AppState | null = null
   // hello で受領した自分の clientId。再接続のたびに新しい値になる(旧接続の制御権は自動解放済み)。
@@ -63,6 +68,11 @@ export function createWsApi(url: string): GcodeTracerApi {
     socket.onopen = () => {
       setLinkConnected(true)
       for (const frame of outbox.splice(0)) socket?.send(frame)
+      for (const frame of pendingReports.splice(0)) socket?.send(frame)
+      if (droppedReports > 0) {
+        reportWarning('wsClient', `切断中に記録できなかった画面側のエラー報告が ${droppedReports} 件あります(上限 ${MAX_PENDING_REPORTS} 件を超過)`)
+        droppedReports = 0
+      }
     }
     socket.onmessage = (event) => onFrame(String(event.data))
     socket.onclose = (event) => {
@@ -89,7 +99,9 @@ export function createWsApi(url: string): GcodeTracerApi {
     let message: WsServerMessage
     try {
       message = JSON.parse(data) as WsServerMessage
-    } catch {
+    } catch (err) {
+      // サーバとの取り決めが崩れている(バージョン違い等)。画面は動き続けるが痕跡は残す。
+      reportWarning('onFrame', `サーバからのフレームを解析できませんでした: ${String(err)} / 先頭: ${data.slice(0, 200)}`)
       return
     }
     if (message.channel === 'hello') {
@@ -115,10 +127,26 @@ export function createWsApi(url: string): GcodeTracerApi {
       return
     }
     if (message.channel === 'dispatch') {
+      if (message.payload.type === 'report-client-error') {
+        pendingReports.push(frame)
+        if (pendingReports.length > MAX_PENDING_REPORTS) {
+          pendingReports.shift()
+          droppedReports += 1
+        }
+        return
+      }
       console.warn(`サーバ未接続のため操作を破棄しました: ${message.payload.type}`)
       return
     }
     outbox.push(frame)
+  }
+
+  /** このクライアント自身が握りつぶしたエラーの痕跡をサーバの診断ログへ残す(記録のみ)。 */
+  function reportWarning(source: string, message: string): void {
+    send({
+      channel: 'dispatch',
+      payload: { type: 'report-client-error', source: `remote ${source}`, message: message.slice(0, 4000), level: 'warn' },
+    })
   }
 
   /** requestId 付きの単発問い合わせ。応答が来るまで(またはタイムアウトまで)待つ。 */

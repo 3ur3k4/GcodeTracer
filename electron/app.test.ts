@@ -441,6 +441,45 @@ describe('診断ログ', () => {
     expect(content.text).toContain('接続: /dev/mock-grbl @ 115200')
   })
 
+  it('シリアルポートのエラーは中身(メッセージ・スタック)と直前の通信を残し、異常として知らせる', async () => {
+    const { handlers, transport, state, logSink } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    await flush()
+
+    transport.emitError(new Error('EIO: i/o error'))
+    transport.emitError(new Error('EIO: i/o error')) // 続けて出た分は間引く
+    await flush()
+
+    expect(logSink.text()).toMatch(/\[ERROR\] シリアルポートでエラーが発生しました\(\/dev\/mock-grbl\)\n {4}Error: EIO: i\/o error/)
+    expect(logSink.text().match(/シリアルポートでエラーが発生しました/g)).toHaveLength(1)
+    expect(state.getState().diagnostics.incidentCount).toBe(1)
+  })
+
+  it('設定ファイルの読み込み中に起きた異常も画面へ知らせる(起動直後でも取りこぼさない)', async () => {
+    const logSink = createMemorySink()
+    const diagnosticLog = new DiagnosticLog(logSink)
+    let state!: GrblState
+    createApp({
+      createGateway: (s) => {
+        state = s
+        return { start: vi.fn(), stop: vi.fn() }
+      },
+      createTransport: () => new MockTransport(),
+      revealFile: vi.fn(),
+      settingsStore: {
+        load: () => {
+          diagnosticLog.error('設定ファイルが不正なため既定値を使います', undefined, { context: false })
+          return createMemorySettingsStore().load()
+        },
+        save: vi.fn(),
+      },
+      diagnosticLog,
+    })
+    await flush()
+
+    expect(state.getState().diagnostics.lastIncident?.summary).toBe('設定ファイルが不正なため既定値を使います')
+  })
+
   it('画面側から報告されたエラーを書く', () => {
     const { handlers, logSink } = setup()
     handlers.reportClientError('pendant vue @ /pendant', 'TypeError: x is undefined', 'at Foo.vue:1')

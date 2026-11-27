@@ -55,6 +55,8 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
     source: z.string().max(200),
     message: z.string().max(4000),
     stack: z.string().max(16000).optional(),
+    // error: 異常として画面へも知らせる(件数・印)。warn: 記録だけ(握りつぶしてよいが痕跡は残したいもの)。
+    level: z.enum(['error', 'warn']).default('error'),
   }),
 ])
 

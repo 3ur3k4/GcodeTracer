@@ -35,7 +35,7 @@ export interface GatewayHandlers {
   unlock(): void
   softReset(): void
   /** 画面側の例外を診断ログへ書く(機械操作ではない)。 */
-  reportClientError(source: string, message: string, stack?: string): void
+  reportClientError(source: string, message: string, stack?: string, level?: 'error' | 'warn'): void
   // ジョブの登録・破棄・開始(設計書 §14.7)。lines を持つのはサーバ側の LoadedJob だけ。
   loadFile(fileName: string, lines: string[]): void
   clearFile(): void
@@ -135,7 +135,7 @@ export async function dispatchRendererMessage(
       handlers.revealFile(message.filePath)
       break
     case 'report-client-error':
-      handlers.reportClientError(message.source, message.message, message.stack)
+      handlers.reportClientError(message.source, message.message, message.stack, message.level)
       break
     case 'acquire-control':
     case 'release-control':

@@ -8,14 +8,20 @@ import type { AppState } from '../../shared/ipcContract'
 
 export class OscBridge {
   private readonly state: GrblState
+  private readonly onError: (err: unknown) => void
   private unsubscribe: (() => void) | null = null
   private port: UDPPort | null = null
   private portReady = false
   private appliedSettings: AppState['osc'] | null = null
   private lastSentKey = ''
 
-  constructor(state: GrblState) {
+  /**
+   * onError: ソケットのエラー(送信先不正・ネットワーク断など)。座標が変わるたびに送るため同じエラーが
+   * 高頻度で繰り返されうる。間引きは受け手(診断ログ)に任せ、ここでは渡すだけにする。
+   */
+  constructor(state: GrblState, onError: (err: unknown) => void = () => {}) {
     this.state = state
+    this.onError = onError
   }
 
   start(): void {
@@ -37,18 +43,23 @@ export class OscBridge {
     if (key === this.lastSentKey) return
     this.lastSentKey = key
 
-    this.port.send(
-      {
-        address: '/gcodeTracer/position',
-        args: [
-          { type: 'f', value: wpos.x },
-          { type: 'f', value: wpos.y },
-          { type: 'f', value: wpos.z },
-        ],
-      },
-      appState.osc.ip,
-      appState.osc.port,
-    )
+    try {
+      this.port.send(
+        {
+          address: '/gcodeTracer/position',
+          args: [
+            { type: 'f', value: wpos.x },
+            { type: 'f', value: wpos.y },
+            { type: 'f', value: wpos.z },
+          ],
+        },
+        appState.osc.ip,
+        appState.osc.port,
+      )
+    } catch (err) {
+      // 不正な送信先などで同期的に投げられることがある。状態の購読ごと止めないよう、ここで受ける。
+      this.onError(err)
+    }
   }
 
   private syncPort(settings: AppState['osc']): void {
@@ -64,6 +75,8 @@ export class OscBridge {
     port.on('ready', () => {
       this.portReady = true
     })
+    // 'error' の listener が無いと EventEmitter は例外を投げ、プロセス全体が落ちる。
+    port.on('error', (err: unknown) => this.onError(err))
     port.open()
     this.port = port
   }
