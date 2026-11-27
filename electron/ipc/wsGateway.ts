@@ -202,6 +202,12 @@ export class WsGateway implements Gateway {
       return
     }
 
+    // エラー報告は機械操作ではない。閲覧専用クライアント(ペンダント等)の不具合も追えるよう常に受け付ける。
+    if (message.type === 'report-client-error') {
+      void this.routeDispatch(message)
+      return
+    }
+
     // それ以外の機械操作は制御権を持つクライアントのみ許可(閲覧専用クライアントは破棄)。
     if (this.state.getControlHolder() !== clientId) return
 

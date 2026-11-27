@@ -65,6 +65,15 @@ export function defaultConfigPath(): string {
 }
 
 /**
+ * 診断ログ(log/diagnosticLog.ts)の保存先。XDG ではログは状態データ扱いのため $XDG_STATE_HOME
+ * (未設定なら ~/.local/state)の下に置く。設定ディレクトリには混ぜない。
+ */
+export function defaultLogDir(): string {
+  const base = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state')
+  return path.join(base, 'gcode-tracer', 'logs')
+}
+
+/**
  * UI から変更された永続設定(settings/settingsStore.ts)の保存先。config.json と同じディレクトリの別ファイル。
  * config.json は人が編集するファイルのため、アプリからは書き換えない。
  */

@@ -18,8 +18,9 @@ import { SerialTransport } from './serial/transport'
 import { findArduinoPorts } from './serial/autoConnect'
 import type { GrblState } from './grbl/state'
 import type { GatewayHandlers } from './ipc/dispatcher'
-import { defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
+import { defaultLogDir, defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
 import { createFileSettingsStore } from './settings/settingsStore'
+import { DiagnosticLog, createFileSink, installProcessErrorLogging } from './log/diagnosticLog'
 
 const RENDERER_DIST = path.join(__dirname, '..', 'dist')
 
@@ -55,6 +56,9 @@ async function main(): Promise<void> {
 
   const config = loadServerConfig(args)
   const settingsPath = defaultSettingsPath()
+  const diagnosticLog = new DiagnosticLog(createFileSink(defaultLogDir(), {}, (message) => console.error(message)))
+  // 素の Node では未処理の reject も既定で異常終了する(uncaughtException に昇格)。その既定を変えずに記録だけする。
+  installProcessErrorLogging(diagnosticLog, { observeUnhandledRejection: false })
 
   // 入口ごとに HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバを立てる。
   // port は tailnet/LAN 内専用、publicPort(任意)は Funnel 等の公開用でアクセスキー必須(設計書 §8)。
@@ -83,6 +87,7 @@ async function main(): Promise<void> {
     // Finder で開くはリモートでは無意味(設計書 §6)。no-op を注入する。
     revealFile: () => {},
     settingsStore: createFileSettingsStore(settingsPath, (message) => console.error(message)),
+    diagnosticLog,
   })
 
   privateListener.httpServer.listen(config.port, config.host, () => {
@@ -97,6 +102,7 @@ async function main(): Promise<void> {
     }
     console.log(`  静的配信: ${RENDERER_DIST}`)
     console.log(`  設定の保存先: ${settingsPath}`)
+    console.log(`  診断ログ: ${diagnosticLog.location}`)
     console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
   })
   publicListener?.httpServer.listen(config.publicPort, config.host)

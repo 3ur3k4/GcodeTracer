@@ -11,6 +11,7 @@ import { OscBridge } from './osc/oscBridge'
 import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
 import type { SettingsStore } from './settings/settingsStore'
+import { withErrorLogging, type DiagnosticLog } from './log/diagnosticLog'
 
 
 export interface AppDeps {
@@ -23,6 +24,8 @@ export interface AppDeps {
   revealFile: (filePath: string) => void
   // 永続設定の保存先。保存先パスはエントリポイント(main.ts / server.ts)が決める。
   settingsStore: SettingsStore
+  // 診断ログ(不具合の原因追跡用)。保存先はエントリポイントが決める。テストはメモリの出力先を渡す。
+  diagnosticLog: DiagnosticLog
 }
 
 export interface App {
@@ -31,8 +34,12 @@ export interface App {
 
 export function createApp(deps: AppDeps): App {
   const state = new GrblState()
+  const log = deps.diagnosticLog
+  log.info('起動')
   // 保存済みの設定を、クライアントへ最初の状態を push する前に反映する。
   state.setJobSettings(deps.settingsStore.load().jobSettings)
+  const detachLog = log.attach(state)
+  if (log.location) state.appendConsoleLine('info', `診断ログの保存先: ${log.location}`)
   const oscBridge = new OscBridge(state)
   oscBridge.start()
   // ロード済みジョブは接続のライフサイクルから独立している(切断・再接続で失われない / 設計書 §14.7)。
@@ -125,10 +132,14 @@ export function createApp(deps: AppDeps): App {
 
     async connect(path, baudRate) {
       if (transport) return
-      const t = deps.createTransport()
+      // 書き込みは診断ログの「直前の通信」にも記録する(シリアルへ書くのは引き続き scheduler だけ)。
+      const t = log.tapTransport(deps.createTransport())
+      // Arduino はポートを開くとリセットされ起動メッセージを出す。これは想定内の再起動として扱う。
+      log.expectStartupMessage()
       try {
         await t.open(path, baudRate)
       } catch (err) {
+        log.error(`接続に失敗しました(${path} @ ${baudRate})`, err)
         state.appendConsoleLine('info', `接続に失敗しました: ${String(err)}`)
         return
       }
@@ -146,6 +157,7 @@ export function createApp(deps: AppDeps): App {
         // 切断後に遅れて届いたデータは捨てる(この接続のパーサが現役でなければ何もしない)。
         if (parser !== connParser) return
         for (const event of connParser.feed(chunk)) {
+          log.recordRx(event)
           state.applyGrblEvent(event)
           if (event.type === 'status') connScheduler.notifyStatusReceived()
           else if (event.type === 'ok') connScheduler.onAck({ ok: true })
@@ -157,6 +169,9 @@ export function createApp(deps: AppDeps): App {
         }
       })
       t.onClose(() => {
+        // disconnect() は先に teardownConnection するため、ここで transport が現役なら利用者の操作ではない
+        // (USB の抜け・ケーブル不良・ボードの電源断など)。
+        if (transport === t) log.error(`シリアルポートが予期せず閉じられました(${path})`)
         teardownConnection()
         state.setConnection({ connected: false, port: null })
       })
@@ -235,6 +250,10 @@ export function createApp(deps: AppDeps): App {
       enqueueLogged('$X')
     },
 
+    reportClientError(source, message, stack) {
+      log.clientError(source, message, stack)
+    },
+
     softReset() {
       if (!scheduler) return
       state.appendConsoleLine('tx', 'Ctrl-X (soft reset)')
@@ -311,14 +330,20 @@ export function createApp(deps: AppDeps): App {
     },
   }
 
-  const gateway = deps.createGateway(state, handlers)
+  const gateway = deps.createGateway(state, withErrorLogging(handlers, log))
   gateway.start()
 
   return {
     async dispose() {
       gateway.stop()
       oscBridge.stop()
-      if (transport) await transport.close()
+      if (transport) {
+        const t = transport
+        teardownConnection() // 終了に伴う切断は「予期しない切断」として記録しない
+        await t.close()
+      }
+      log.info('終了')
+      detachLog()
     },
   }
 }

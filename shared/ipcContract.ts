@@ -48,6 +48,14 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
   // 接続スコープの操作のため、GatewayHandlers ではなく各 Gateway が接続情報付きで処理する。
   z.object({ type: z.literal('acquire-control') }),
   z.object({ type: z.literal('release-control') }),
+  // 画面側で起きた例外の報告(Main の診断ログへ書く)。機械操作ではないため制御権に関わらず受け付ける。
+  // 長さに上限を設け、壊れたクライアントが巨大な文字列を送り付けても受け付けない。
+  z.object({
+    type: z.literal('report-client-error'),
+    source: z.string().max(200),
+    message: z.string().max(4000),
+    stack: z.string().max(16000).optional(),
+  }),
 ])
 
 export type RendererToMainMessage = z.infer<typeof rendererToMainMessageSchema>

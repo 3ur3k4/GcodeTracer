@@ -96,6 +96,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
     connect: vi.fn(),
     disconnect: vi.fn(),
     sendCommand: vi.fn(),
+    reportClientError: vi.fn(),
     jog: vi.fn(),
     zero: vi.fn(),
     gotoWorkZero: vi.fn(),
@@ -170,6 +171,20 @@ describe('WsGateway 基本', () => {
       requestId: 'req-9',
       payload: { fileName: 'a.gcode', lines: ['G0 X1', 'G0 X2'] },
     })
+  })
+
+  it('画面側のエラー報告は制御権を持たない端末からも受け付ける', async () => {
+    const handlers = makeHandlers()
+    const { connect } = setup(handlers)
+    const socket = new FakeSocket()
+    connect(socket)
+
+    socket.clientSend({
+      channel: 'dispatch',
+      payload: { type: 'report-client-error', source: 'pendant', message: 'boom' },
+    })
+    await Promise.resolve()
+    expect(handlers.reportClientError).toHaveBeenCalledWith('pendant', 'boom', undefined)
   })
 
   it('不正な dispatch ペイロードはスキーマ検証で拒否する', () => {

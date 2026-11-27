@@ -8,9 +8,11 @@ import { MockTransport } from './serial/mockTransport'
 import type { GatewayHandlers } from './ipc/dispatcher'
 import type { GrblState } from './grbl/state'
 import { createMemorySettingsStore, type SettingsStore } from './settings/settingsStore'
+import { DiagnosticLog, createMemorySink } from './log/diagnosticLog'
 
 function setup(settingsStore: SettingsStore = createMemorySettingsStore()) {
   const transport = new MockTransport()
+  const logSink = createMemorySink()
   let handlers!: GatewayHandlers
   let state!: GrblState
 
@@ -23,9 +25,10 @@ function setup(settingsStore: SettingsStore = createMemorySettingsStore()) {
     createTransport: () => transport,
     revealFile: vi.fn(),
     settingsStore,
+    diagnosticLog: new DiagnosticLog(logSink),
   })
 
-  return { app, transport, handlers, state }
+  return { app, transport, handlers, state, logSink }
 }
 
 async function flush(times = 30): Promise<void> {
@@ -371,5 +374,51 @@ describe('コンソール送信', () => {
 
     handlers.softReset()
     expect(state.getState().console.lines.find((l) => l.text === 'G4 P10')?.ack).toBeUndefined()
+  })
+})
+
+describe('診断ログ', () => {
+  it('GRBL の error では、送った行と応答を含む直前の通信を書き出す', async () => {
+    const { handlers, transport, logSink } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    await flush()
+    transport.queueResponse('error:20\r\n')
+
+    handlers.sendCommand('G5 X1')
+    await flush()
+
+    const text = logSink.text()
+    expect(text).toContain('接続: /dev/mock-grbl @ 115200')
+    expect(text).toMatch(/> G5 X1\n.*< error:20/s)
+    expect(text).toContain('---- 状況 ----')
+  })
+
+  it('ポートを開いた直後の起動メッセージは想定内、実行中の再起動は警告になる', async () => {
+    const { handlers, transport, logSink } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    expect(logSink.text()).not.toContain('予期せず再起動')
+
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    expect(logSink.text()).toContain('GRBL が予期せず再起動しました')
+  })
+
+  it('利用者の切断は記録だけ、ポートが勝手に閉じたらエラーとして状況を書き出す', async () => {
+    const first = setup()
+    await first.handlers.connect('/dev/mock-grbl', 115200)
+    await first.handlers.disconnect()
+    expect(first.logSink.text()).toContain('[INFO] 切断')
+    expect(first.logSink.text()).not.toContain('予期せず閉じられました')
+
+    const second = setup()
+    await second.handlers.connect('/dev/mock-grbl', 115200)
+    await second.transport.close() // ケーブル抜け相当(handlers.disconnect を経由しない)
+    expect(second.logSink.text()).toMatch(/\[ERROR\] シリアルポートが予期せず閉じられました/)
+  })
+
+  it('画面側から報告されたエラーを書く', () => {
+    const { handlers, logSink } = setup()
+    handlers.reportClientError('pendant vue @ /pendant', 'TypeError: x is undefined', 'at Foo.vue:1')
+    expect(logSink.text()).toContain('画面側のエラー(pendant vue @ /pendant): TypeError: x is undefined')
   })
 })

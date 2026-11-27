@@ -3,6 +3,7 @@ import { createPinia } from 'pinia'
 import App from './App.vue'
 import PendantApp from './pendant/PendantApp.vue'
 import { ensureApi } from './remote/bootstrap'
+import { installErrorReporting } from './composables/useErrorReporting'
 import './styles/base.css'
 
 // Electron では preload が window.api を注入済み。ブラウザ(リモート)では WS クライアントを注入する。
@@ -39,5 +40,7 @@ if (shouldRedirectToPendant()) {
   window.location.replace(PENDANT_PATH + window.location.search)
 } else {
   const isPendant = window.location.pathname.startsWith(PENDANT_PATH)
-  createApp(isPendant ? PendantApp : App).use(createPinia()).mount('#app')
+  const app = createApp(isPendant ? PendantApp : App).use(createPinia())
+  installErrorReporting(app, isPendant ? 'pendant' : 'main')
+  app.mount('#app')
 }

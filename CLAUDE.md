@@ -29,7 +29,7 @@ The core constraint driving this codebase: **GRBL protocol knowledge and machine
 - **IPC boundary**: only `electron/ipc/gateway.ts` (`IpcGateway`) touches `ipcMain`/sends to the renderer. Renderer→Main messages are validated against the zod schema in `shared/ipcContract.ts` before being dispatched to handlers; Main→Renderer state is pushed on a single throttled channel (`IPC_CHANNELS.stateChanged`), never as separate per-feature events.
 - **Renderer**: Vue components never parse serial data or hold their own copy of machine state. They read from the single Pinia store (populated via `useIpc().onState`) and dispatch user actions via `useIpc()` (`src/composables/useIpc.ts`), which wraps `window.api` (exposed by `electron/preload.ts`).
 
-Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `osc/`, `settings/`) has a `README.md` stating its responsibility and invariants — read the relevant one before editing that directory.
+Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `osc/`, `settings/`, `log/`) has a `README.md` stating its responsibility and invariants — read the relevant one before editing that directory.
 
 ### Module responsibilities (Main process)
 
@@ -43,6 +43,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 - `electron/ipc/gateway.ts` — see IPC boundary above.
 - `electron/osc/oscBridge.ts` — subscribes to `state.ts` changes, sends WPos over OSC. Dedupes against the last-sent value; fires independently of renderer draw rate, never on a render-synced timer.
 - `electron/settings/settingsStore.ts` — reads/writes the persisted settings JSON (currently `jobSettings`). Holds no state itself: `app.ts` loads it into `GrblState` at startup and saves on change. The file path is injected by the entry point (`main.ts`: `userData/settings.json`, `server.ts`: `$XDG_CONFIG_HOME/gcode-tracer/settings.json`). Settings that change Main behavior go here; renderer-only display settings stay in `localStorage` (see below).
+- `electron/log/diagnosticLog.ts` — diagnostic log file for root-causing failures. Subscribes to `state.ts` (console lines, connection/job/machine-state transitions), keeps the last ~200 serial tx/rx in a ring buffer (`tapTransport` wraps writes; rx comes in as parser events via `recordRx`), and dumps that context with a machine-state snapshot on errors/alarms, unexpected GRBL restarts (welcome without a soft reset), unexpected port close, and exceptions. Handler exceptions are logged with stacks via `withErrorLogging` in `app.ts`; renderer exceptions arrive as `report-client-error` (accepted regardless of control holder). Directory injected by the entry point (`main.ts`: `app.getPath('logs')`, `server.ts`: `$XDG_STATE_HOME/gcode-tracer/logs`).
 - `electron/app.ts` — composition root. Wires all the above together via dependency injection (`createApp({ win, createTransport })`); this indirection exists specifically so tests/main.ts can inject `MockTransport` instead of the real one. `electron/main.ts` only creates the `BrowserWindow` and calls `createApp`.
 
 ### Shared contract
