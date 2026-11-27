@@ -17,6 +17,8 @@ body,
 #app {
   height: 100%;
   margin: 0;
+  /* 内側のスクロール領域が端に達したとき、ページ全体がバウンスしないようにする */
+  overscroll-behavior: none;
 }
 
 body {
