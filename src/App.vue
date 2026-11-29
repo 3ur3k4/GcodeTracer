@@ -91,6 +91,7 @@ onUnmounted(() => {
   <div class="app">
     <TopToolbar
       :gcode-text-panel-open="gcodeTextPanelOpen"
+      :settings-open="settingsOpen"
       @toggle-settings="settingsOpen = !settingsOpen"
       @toggle-gcode-panel="gcodeTextPanelOpen = !gcodeTextPanelOpen"
     />
