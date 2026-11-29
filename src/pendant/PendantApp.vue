@@ -147,7 +147,7 @@ function runFromMenu(action: () => void): void {
           </span>
         </p>
         <p class="noticeText">ファイル未登録</p>
-        <button class="loadButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
+        <button class="btn large strong loadButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
           <FolderOpen :size="18" :stroke-width="1.75" />
           ファイルを読み込む
         </button>
@@ -159,8 +159,8 @@ function runFromMenu(action: () => void): void {
         -->
         <div class="tabs">
           <button
-            class="tab"
-            :class="{ active: centerTab === 'path' }"
+            class="btn large ghost tab"
+            :class="{ selected: centerTab === 'path' }"
             aria-label="軌跡"
             :aria-pressed="centerTab === 'path'"
             @click="centerTab = 'path'"
@@ -168,8 +168,8 @@ function runFromMenu(action: () => void): void {
             <Spline :size="18" :stroke-width="1.75" />
           </button>
           <button
-            class="tab"
-            :class="{ active: centerTab === 'lines' }"
+            class="btn large ghost tab"
+            :class="{ selected: centerTab === 'lines' }"
             aria-label="現在行"
             :aria-pressed="centerTab === 'lines'"
             @click="centerTab = 'lines'"
@@ -204,17 +204,17 @@ function runFromMenu(action: () => void): void {
 
     <PendantSheet :open="sheet === 'menu'" title="その他の操作" @close="closeSheet">
       <div class="sheetColumn">
-        <button class="sheetButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
+        <button class="btn large strong sheetButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
           ファイルを読み込む
         </button>
-        <button class="sheetButton" :disabled="!gate.canHome.value" @click="runFromMenu(() => ipc.home())">
+        <button class="btn large strong sheetButton" :disabled="!gate.canHome.value" @click="runFromMenu(() => ipc.home())">
           ホーミング ($H)
         </button>
-        <button class="sheetButton" :disabled="!gate.canUnlock.value" @click="runFromMenu(() => ipc.unlock())">
+        <button class="btn large strong sheetButton" :disabled="!gate.canUnlock.value" @click="runFromMenu(() => ipc.unlock())">
           アンロック ($X)
         </button>
         <button
-          class="sheetButton danger"
+          class="btn large danger sheetButton"
           :disabled="!gate.canSoftReset.value"
           @click="runFromMenu(() => ipc.softReset())"
         >
@@ -238,8 +238,8 @@ function runFromMenu(action: () => void): void {
         <span class="sheetMeta">{{ store.job.loadedLines.toLocaleString() }} 行 · 先頭から実行</span>
       </p>
       <div class="sheetRow">
-        <button class="sheetButton" @click="closeSheet">キャンセル</button>
-        <button class="sheetButton primary" @click="startJob">実行する</button>
+        <button class="btn large strong sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="btn large primary sheetButton" @click="startJob">実行する</button>
       </div>
     </PendantSheet>
 
@@ -251,14 +251,14 @@ function runFromMenu(action: () => void): void {
         </span>
       </div>
       <div class="sheetRow">
-        <button class="sheetButton" @click="setOrigin(['X'])">X</button>
-        <button class="sheetButton" @click="setOrigin(['Y'])">Y</button>
-        <button class="sheetButton" @click="setOrigin(['Z'])">Z</button>
-        <button class="sheetButton primary" @click="setOrigin(['X', 'Y', 'Z'])">全て</button>
+        <button class="btn large strong sheetButton" @click="setOrigin(['X'])">X</button>
+        <button class="btn large strong sheetButton" @click="setOrigin(['Y'])">Y</button>
+        <button class="btn large strong sheetButton" @click="setOrigin(['Z'])">Z</button>
+        <button class="btn large primary sheetButton" @click="setOrigin(['X', 'Y', 'Z'])">全て</button>
       </div>
       <!-- キャンセルは軸ボタンと行を分ける(誤って軸を押す位置に置かない) -->
       <div class="sheetRow">
-        <button class="sheetButton wide" @click="closeSheet">キャンセル</button>
+        <button class="btn large strong sheetButton wide" @click="closeSheet">キャンセル</button>
       </div>
     </PendantSheet>
 
@@ -268,23 +268,23 @@ function runFromMenu(action: () => void): void {
         <button
           v-for="size in JOG_STEPS"
           :key="size"
-          class="sheetButton"
-          :class="{ primary: jogStep === size }"
+          class="btn large strong sheetButton"
+          :class="{ selected: jogStep === size }"
           @click="jogStep = size; closeSheet()"
         >
           {{ size }}
         </button>
       </div>
       <div class="sheetRow">
-        <button class="sheetButton wide" @click="closeSheet">キャンセル</button>
+        <button class="btn large strong sheetButton wide" @click="closeSheet">キャンセル</button>
       </div>
     </PendantSheet>
 
     <PendantSheet :open="sheet === 'gotoOrigin'" title="原点 (X0 Y0 Z0) へ移動します" @close="closeSheet">
       <p class="sheetWarn">⚠ 早送りで直線移動します。経路上の障害物を確認してください</p>
       <div class="sheetRow">
-        <button class="sheetButton" @click="closeSheet">キャンセル</button>
-        <button class="sheetButton primary" @click="gotoOrigin">移動する</button>
+        <button class="btn large strong sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="btn large primary sheetButton" @click="gotoOrigin">移動する</button>
       </div>
     </PendantSheet>
   </div>
@@ -321,15 +321,7 @@ function runFromMenu(action: () => void): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background-color: transparent;
-  color: var(--ts);
-}
-.tab.active {
-  border-color: var(--border);
-  background-color: var(--surface);
-  color: var(--accent);
+  touch-action: manipulation;
 }
 .statusBanner {
   flex: none;
@@ -366,15 +358,8 @@ function runFromMenu(action: () => void): void {
   justify-content: center;
   gap: var(--space-2);
   padding: 0 var(--space-4);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: transparent;
   font-size: 15px;
-  color: var(--tp);
   touch-action: manipulation;
-}
-.loadButton:disabled {
-  opacity: 0.3;
 }
 .hiddenInput {
   display: none;
@@ -430,24 +415,8 @@ function runFromMenu(action: () => void): void {
 .sheetButton {
   flex: 1;
   min-height: 52px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: transparent;
   font-size: 15px;
-  color: var(--tp);
   touch-action: manipulation;
-}
-.sheetButton:disabled {
-  opacity: 0.3;
-}
-.sheetButton.primary {
-  border-color: var(--accent);
-  background-color: var(--accent);
-  color: var(--surface);
-}
-.sheetButton.danger {
-  border-color: var(--danger);
-  color: var(--danger);
 }
 .sheetButton.wide {
   flex: 1;

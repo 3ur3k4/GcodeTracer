@@ -20,6 +20,10 @@
  *   高さ 32px 以上 → --radius-md(.large を付ける)
  *   他の部品を包む枠(ポップアップ等)→ 中の丸み + 余白 + 枠線の太さ(各コンポーネントで計算)
  *   大きさに比例させないのは、半端な値が増えて隣り合う部品の丸みがずれるため。
+ *
+ * タッチ端末(ペンダント)
+ *   ホバーの見た目はマウスなどホバーできる端末だけに出す(タッチではタップ後に残ってしまうため)。
+ *   押した瞬間の反応(:active)はホバーと同じ見た目にして、タッチでも押したことがわかるようにする。
  */
 .btn {
   border-radius: var(--radius-sm);
@@ -39,9 +43,16 @@
   color: var(--tp);
 }
 
-/* ホバー・選択中(枠あり / 枠なし共通) */
-.btn:hover,
-.btn:focus-visible {
+/* ホバー・押した瞬間・選択中(枠あり / 枠なし共通) */
+@media (hover: hover) {
+  .btn:hover {
+    background-color: var(--surface2);
+    border-color: var(--ts);
+    color: var(--tp);
+  }
+}
+.btn:focus-visible,
+.btn:active {
   background-color: var(--surface2);
   border-color: var(--ts);
   color: var(--tp);
@@ -56,6 +67,7 @@
 .btn.ghost,
 .btn.ghost:hover,
 .btn.ghost:focus-visible,
+.btn.ghost:active,
 .btn.ghost.selected {
   border-color: transparent;
 }
@@ -63,27 +75,36 @@
 /* 塗りつぶし: ホバーは少し明るくするだけ */
 .btn.primary,
 .btn.primary:hover,
-.btn.primary:focus-visible {
+.btn.primary:focus-visible,
+.btn.primary:active {
   background-color: var(--accent);
   border-color: var(--accent);
   color: var(--surface);
 }
 .btn.danger,
 .btn.danger:hover,
-.btn.danger:focus-visible {
+.btn.danger:focus-visible,
+.btn.danger:active {
   background-color: var(--danger);
   border-color: var(--danger);
   color: var(--surface);
 }
-.btn.primary:hover,
-.btn.danger:hover {
+@media (hover: hover) {
+  .btn.primary:hover,
+  .btn.danger:hover {
+    filter: brightness(1.12);
+  }
+}
+.btn.primary:active,
+.btn.danger:active {
   filter: brightness(1.12);
 }
 
-/* 注意: 枠と文字を橙にする。ホバーでは背景だけ付ける */
+/* 注意: 枠と文字を橙にする。ホバー・押した瞬間は背景だけ付ける */
 .btn.warning,
 .btn.warning:hover,
-.btn.warning:focus-visible {
+.btn.warning:focus-visible,
+.btn.warning:active {
   border-color: var(--warning);
   color: var(--warning);
 }
