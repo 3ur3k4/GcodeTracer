@@ -8,6 +8,7 @@ import GcodeTextPanel from '@/components/GcodeTextPanel.vue'
 import ConsoleDrawer from '@/components/ConsoleDrawer.vue'
 import StatusRibbon from '@/components/StatusRibbon.vue'
 import SettingsDrawer from '@/components/SettingsDrawer.vue'
+import GrblSettingsPanel from '@/components/GrblSettingsPanel.vue'
 
 const store = useAppStore()
 let disposeInit: (() => void) | null = null
@@ -15,6 +16,7 @@ let disposeInit: (() => void) | null = null
 const settingsOpen = ref(false)
 const settingsAnchorRef = ref<HTMLDivElement | null>(null)
 const gcodeTextPanelOpen = ref(false)
+const grblSettingsPanelOpen = ref(false)
 
 // ConsoleDrawer の開閉状態と高さ（px）
 const consoleOpen = ref(true)
@@ -91,8 +93,10 @@ onUnmounted(() => {
   <div class="app">
     <TopToolbar
       :gcode-text-panel-open="gcodeTextPanelOpen"
+      :grbl-settings-panel-open="grblSettingsPanelOpen"
       @toggle-settings="settingsOpen = !settingsOpen"
       @toggle-gcode-panel="gcodeTextPanelOpen = !gcodeTextPanelOpen"
+      @toggle-grbl-settings-panel="grblSettingsPanelOpen = !grblSettingsPanelOpen"
     />
     <div class="body" @click="onBodyClick">
       <LeftPanel />
@@ -102,6 +106,10 @@ onUnmounted(() => {
           <GcodeTextPanel
             v-if="gcodeTextPanelOpen"
             @close="gcodeTextPanelOpen = false"
+          />
+          <GrblSettingsPanel
+            v-if="grblSettingsPanelOpen"
+            @close="grblSettingsPanelOpen = false"
           />
         </div>
         <div class="resizer" @pointerdown="onResizerPointerDown" />

@@ -60,6 +60,8 @@ export function usePendantGate() {
     canPause: computed(() => machineReady.value && jobActive.value && !paused.value),
     canStop: computed(() => machineReady.value && jobActive.value),
     canSoftReset: machineReady,
+    /** GRBL の設定値の読み込み($$)。機械は動かさないが送信を伴い、ジョブ中はサーバが拒否する。アラーム中も読める。 */
+    canReadSettings: computed(() => machineReady.value && !jobActive.value),
     /**
      * ファイルの読み込み(登録)。機械は動かないためシリアル接続は不要だが、実行中・一時停止中は
      * サーバが拒否する(再開先が変わるため / §14.7)ので無効にする。デスクトップのような

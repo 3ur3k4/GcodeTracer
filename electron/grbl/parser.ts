@@ -19,6 +19,9 @@ export type GrblEvent =
   | { type: 'status'; machineState: MachineState; mpos?: Position; wpos?: Position; wco?: Position; raw: string }
   | { type: 'feedback'; message: string }
   | { type: 'welcome'; raw: string }
+  // `$$` の応答 1 行(`$N=値`)。値は桁を保つため文字列のまま(例: '222.200')。0.9 の括弧の説明は捨てる。
+  // raw はコンソールへそのまま出すときのために保持する。
+  | { type: 'setting'; id: number; value: string; raw: string }
   | { type: 'unknown'; raw: string }
 
 // GRBL 1.1のステータス報告は Jog/Sleep を含むが、AppStateのmachineStateは要件定義6.4で
@@ -75,7 +78,30 @@ export function parseLine(rawLine: string): GrblEvent | null {
 
   if (/^Grbl\s/i.test(line)) return { type: 'welcome', raw: line }
 
+  const setting = matchSettingAssignment(line)
+  if (setting) return { type: 'setting', ...setting, raw: line }
+
   return { type: 'unknown', raw: line }
+}
+
+// `$N=値`。値は空白・括弧の手前まで(0.9 の `$0=10 (step pulse, usec)` を含む)。
+const SETTING_ASSIGNMENT = /^\$(\d+)\s*=\s*([^\s(]+)/
+
+function matchSettingAssignment(line: string): { id: number; value: string } | null {
+  const match = line.match(SETTING_ASSIGNMENT)
+  if (!match) return null
+  return { id: Number(match[1]), value: match[2] }
+}
+
+/**
+ * 送信する 1 行が設定の書き込み(`$N=値`)かを判定する。応答ではなく送信側の行だが、GRBL の構文の知識を
+ * ここ以外に置かないため parser.ts に置く。app.ts はコンソールの書き込みが ok になったときの反映に使う。
+ */
+export function parseSettingAssignment(command: string): { id: number; value: string } | null {
+  const line = command.trim()
+  const match = line.match(/^\$(\d+)\s*=\s*(\S+)$/)
+  if (!match) return null
+  return { id: Number(match[1]), value: match[2] }
 }
 
 export class GrblParser {

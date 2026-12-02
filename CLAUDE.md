@@ -51,6 +51,7 @@ Each module directory under `electron/` (`serial/`, `grbl/`, `job/`, `ipc/`, `os
 `shared/ipcContract.ts` has zero Node/Electron dependency and is imported by all three processes (main/preload/renderer). It defines:
 - `rendererToMainMessageSchema` (zod discriminated union) — every user action dispatched from the renderer.
 - `appStateSchema` / `AppState` — the single pushed state shape (`connection`, `grbl`, `job`, `osc`, `console`).
+- `grblSettingsCatalog.ts` (sibling file, not the contract) — display-only dictionary for GRBL `$N` settings (name, unit, bitmask reading). The renderer looks names up here so the pushed `AppState.grblSettings` stays raw `{ id, value }`; parsing `$N=value` lines still happens only in `parser.ts`.
 - `IPC_CHANNELS` — the channel names (`dispatch`, `stateChanged`, `listPorts`, `jobLines`, `diagnosticLog`) used by `preload.ts`/`gateway.ts`. `listPorts`, `jobLines` and `diagnosticLog` are `invoke`-style request/response outside the push channel: the first isn't machine state, the others are too large to broadcast at push rate. Over WS they ride the authenticated socket, so no separate HTTP download endpoint (and no access key in a URL) is needed.
 
 When adding a new renderer→main action, add a variant to `rendererToMainMessageSchema`, a handler in `GatewayHandlers` (`electron/ipc/gateway.ts`), a wiring entry in `electron/app.ts`, and a wrapper method in `src/composables/useIpc.ts` — components should never call `window.api` directly.

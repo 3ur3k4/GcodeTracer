@@ -486,3 +486,124 @@ describe('診断ログ', () => {
     expect(logSink.text()).toContain('画面側のエラー(pendant vue @ /pendant): TypeError: x is undefined')
   })
 })
+
+describe('GRBL の設定値($$)', () => {
+  const SETTINGS_RESPONSE = '$0=10\r\n$130=470.000\r\n$100=160.000\r\nok\r\n'
+
+  it('refreshGrblSettings は $$ を送り、ok で番号順の一覧を確定する(応答行はコンソールに出さない)', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse(SETTINGS_RESPONSE)
+
+    handlers.refreshGrblSettings()
+    expect(state.getState().grblSettings.loading).toBe(true)
+    await flush()
+
+    expect(transport.writes).toContain('$$\n')
+    const settings = state.getState().grblSettings
+    expect(settings.loading).toBe(false)
+    expect(settings.fetchedAt).not.toBeNull()
+    expect(settings.entries.map((e) => [e.id, e.value, e.source])).toEqual([
+      [0, '10', 'report'],
+      [100, '160.000', 'report'],
+      [130, '470.000', 'report'],
+    ])
+    const consoleTexts = state.getState().console.lines.map((l) => l.text)
+    expect(consoleTexts).not.toContain('$130=470.000')
+    expect(consoleTexts).toContain('GRBL の設定値を 3 項目読み込みました')
+  })
+
+  it('コンソールで打った $$ は応答行もコンソールに出し、一覧にも反映する', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse(SETTINGS_RESPONSE)
+
+    handlers.sendCommand('$$')
+    await flush()
+
+    expect(state.getState().grblSettings.entries).toHaveLength(3)
+    expect(state.getState().console.lines.map((l) => l.text)).toContain('$130=470.000')
+  })
+
+  it('コンソールの $N=値 は ok が返ったら一覧に反映し、error なら反映しない', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse(SETTINGS_RESPONSE)
+    handlers.refreshGrblSettings()
+    await flush()
+
+    handlers.sendCommand('$130=480')
+    await flush()
+    expect(state.getState().grblSettings.entries.find((e) => e.id === 130)).toMatchObject({ value: '480', source: 'console' })
+
+    transport.queueResponse('error:8\r\n')
+    handlers.sendCommand('$131=999')
+    await flush()
+    expect(state.getState().grblSettings.entries.find((e) => e.id === 131)).toBeUndefined()
+  })
+
+  it('$$ が error で終わったら前の一覧を残してコードを記録する', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse(SETTINGS_RESPONSE)
+    handlers.refreshGrblSettings()
+    await flush()
+
+    transport.queueResponse('error:8\r\n')
+    handlers.refreshGrblSettings()
+    await flush()
+
+    const settings = state.getState().grblSettings
+    expect(settings.lastErrorCode).toBe(8)
+    expect(settings.loading).toBe(false)
+    expect(settings.entries).toHaveLength(3)
+  })
+
+  it('接続後、最初の起動メッセージを受けたら 1 回だけ自動で読み込む', async () => {
+    const { handlers, transport } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    await flush()
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    await flush()
+
+    expect(transport.writes.filter((w) => w === '$$\n')).toHaveLength(1)
+  })
+
+  it('ジョブ実行中は読み込まない', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    state.setJobProgress({ running: true })
+
+    handlers.refreshGrblSettings()
+    await flush()
+
+    expect(transport.writes).not.toContain('$$\n')
+  })
+
+  it('切断で一覧を空に戻す', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse(SETTINGS_RESPONSE)
+    handlers.refreshGrblSettings()
+    await flush()
+
+    await handlers.disconnect()
+
+    expect(state.getState().grblSettings).toEqual({ entries: [], loading: false, fetchedAt: null, lastErrorCode: null })
+  })
+
+  it('取得中のソフトリセットで loading を外す', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse('$0=10\r\n') // ok が来ないまま
+
+    handlers.refreshGrblSettings()
+    await flush()
+    handlers.softReset()
+    await flush()
+
+    expect(state.getState().grblSettings.loading).toBe(false)
+  })
+})

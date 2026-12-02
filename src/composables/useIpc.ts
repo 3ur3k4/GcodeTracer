@@ -80,6 +80,10 @@ export function useIpc() {
     updateJobSettings(returnToOriginOnComplete: boolean): void {
       dispatch({ type: 'update-job-settings', returnToOriginOnComplete })
     },
+    /** GRBL の設定値を `$$` で読み直す(表示用。値の書き込みは行わない)。 */
+    refreshGrblSettings(): void {
+      dispatch({ type: 'refresh-grbl-settings' })
+    },
     // 画面側の例外を Main の診断ログへ送る。長さは契約の上限に合わせて切り詰める(超えると検証で破棄される)。
     // level 'warn' は記録だけ(画面へ異常として知らせない)。
     reportClientError(source: string, message: string, stack?: string, level: 'error' | 'warn' = 'error'): void {
