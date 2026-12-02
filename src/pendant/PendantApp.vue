@@ -9,7 +9,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
-import { useGcodeFileStore } from '@/stores/gcodeFileStore'
+import { splitGcodeLines, useGcodeFileStore } from '@/stores/gcodeFileStore'
 import { usePendantGate } from '@/pendant/composables/usePendantGate'
 import { JOG_STEPS, usePendantSettings } from '@/pendant/composables/usePendantSettings'
 import PendantHeader from '@/pendant/components/PendantHeader.vue'
@@ -17,14 +17,15 @@ import PendantAlerts from '@/pendant/components/PendantAlerts.vue'
 import PendantVisualizer from '@/pendant/components/PendantVisualizer.vue'
 import PendantLineContext from '@/pendant/components/PendantLineContext.vue'
 import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
+import PendantQueueBar from '@/pendant/components/PendantQueueBar.vue'
 import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
 import DiagnosticsPanel from '@/components/DiagnosticsPanel.vue'
 import GrblSettingsTable from '@/components/GrblSettingsTable.vue'
 import { useDiagnostics } from '@/composables/useDiagnostics'
-import { FolderOpen, ListOrdered, Spline, WifiOff } from '@lucide/vue'
+import { FolderOpen, ListOrdered, Spline, WifiOff, X } from '@lucide/vue'
 
-type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step' | 'grblSettings'
+type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step' | 'queue' | 'queueConfirm' | 'grblSettings'
 
 const store = useAppStore()
 const ipc = useIpc()
@@ -93,6 +94,68 @@ function onFileChange(event: Event): void {
     ipc.loadFile(file.name, gcodeFile.lines)
   }
   reader.readAsText(file)
+}
+
+// ---- ジョブキュー ----
+const queueInput = ref<HTMLInputElement | null>(null)
+
+function openQueuePicker(): void {
+  if (!gate.canQueueEdit.value) return
+  // ファイル選択はユーザー操作の中で同期的に開く(モバイルブラウザの制約)。シートは開いたままにして、追加の結果を一覧で見せる
+  queueInput.value?.click()
+}
+
+function onQueueFilesChange(event: Event): void {
+  const input = event.target as HTMLInputElement
+  // 選んだ順に積む。読み込みは非同期なので、終わった順ではなく選択順を保つため 1 つずつ順に読む
+  const files = Array.from(input.files ?? [])
+  input.value = ''
+  void (async () => {
+    for (const file of files) {
+      // 1 つ読めなくても(iOS のファイル提供元の権限切れなど)残りは積む。失敗は診断ログへ送る。
+      try {
+        const text = await file.text()
+        ipc.queueAdd(file.name, splitGcodeLines(text))
+      } catch (err) {
+        ipc.reportClientError(
+          'pendant:queue-add',
+          `キューに積むファイルを読めませんでした(${file.name}): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
+  })()
+}
+
+/**
+ * 停止中に確認でやり直すのが原点復帰だけか。原点復帰の途中で止まったジョブは完了扱い(failed にならない)なので、
+ * 停止中に failed の項目が無ければ原点復帰の途中で止まったとわかる(jobQueue.ts の stop)。
+ */
+const queueRetryReturnOnly = computed(
+  () => store.queue.phase === 'stopped' && !store.queue.items.some((i) => i.status === 'failed'),
+)
+
+/** 確認シートに出す対象。停止中は止まったジョブ、それ以外は次の未実行のジョブ。 */
+const queueTarget = computed(() => {
+  const items = store.queue.items
+  if (store.queue.phase === 'stopped') return items.find((i) => i.status === 'failed') ?? null
+  return items.find((i) => i.status === 'pending') ?? null
+})
+
+const queueConfirmTitle = computed(() => {
+  if (queueRetryReturnOnly.value) return '原点へ戻ります'
+  return store.queue.phase === 'stopped' ? '止まったジョブをやり直します' : '次のジョブを開始します'
+})
+
+const QUEUE_STATUS_TEXT = { pending: '未実行', running: '実行中', done: '完了', failed: '停止' } as const
+
+function confirmQueue(): void {
+  ipc.queueConfirm()
+  closeSheet()
+}
+
+function clearQueue(): void {
+  ipc.queueClear()
+  closeSheet()
 }
 
 function closeSheet(): void {
@@ -183,6 +246,7 @@ function runFromMenu(action: () => void): void {
       </template>
     </section>
 
+    <PendantQueueBar @request-confirm="sheet = 'queueConfirm'" @open-list="sheet = 'queue'" />
     <PendantJobControls @request-start="sheet = 'start'" />
     <PendantJog
       @request-set-origin="sheet = 'setOrigin'"
@@ -202,11 +266,15 @@ function runFromMenu(action: () => void): void {
       テキストとして読めないファイルは行として解釈されないだけなので、絞らない。
     -->
     <input ref="fileInput" class="hiddenInput" type="file" @change="onFileChange" />
+    <input ref="queueInput" class="hiddenInput" type="file" multiple @change="onQueueFilesChange" />
 
     <PendantSheet :open="sheet === 'menu'" title="その他の操作" @close="closeSheet">
       <div class="sheetColumn">
         <button class="btn large strong sheetButton" :disabled="!gate.canLoadFile.value" @click="openFilePicker">
           ファイルを読み込む
+        </button>
+        <button class="btn large strong sheetButton" @click="sheet = 'queue'">
+          ジョブキュー
         </button>
         <button class="btn large strong sheetButton" :disabled="!gate.canHome.value" @click="runFromMenu(() => ipc.home())">
           ホーミング ($H)
@@ -248,6 +316,63 @@ function runFromMenu(action: () => void): void {
       <div class="sheetRow">
         <button class="btn large strong sheetButton" @click="closeSheet">キャンセル</button>
         <button class="btn large primary sheetButton" @click="startJob">実行する</button>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet :open="sheet === 'queue'" title="ジョブキュー" @close="closeSheet">
+      <p v-if="store.queue.items.length === 0" class="sheetMeta">
+        キューは空です。積んだジョブは、1 本ずつ確認してから実行します
+      </p>
+      <ol v-else class="queueList">
+        <li v-for="item in store.queue.items" :key="item.id" class="queueItem" :class="item.status">
+          <span class="queueName">{{ item.fileName }}</span>
+          <span class="queueMeta">{{ item.lineCount.toLocaleString() }} 行 · {{ QUEUE_STATUS_TEXT[item.status] }}</span>
+          <button
+            v-if="item.status === 'pending'"
+            class="btn large queueRemove"
+            aria-label="キューから外す"
+            :disabled="!gate.canQueueEdit.value"
+            @click="ipc.queueRemove(item.id)"
+          >
+            <X :size="18" :stroke-width="1.75" />
+          </button>
+        </li>
+      </ol>
+      <div class="sheetRow">
+        <button class="btn large strong sheetButton" :disabled="!gate.canQueueEdit.value" @click="openQueuePicker">
+          ファイルを追加
+        </button>
+        <button class="btn large danger sheetButton" :disabled="!gate.canQueueClear.value" @click="clearQueue">
+          すべて消去
+        </button>
+      </div>
+      <div class="sheetRow">
+        <button class="btn large strong sheetButton wide" @click="closeSheet">閉じる</button>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet
+      :open="sheet === 'queueConfirm'"
+      :title="queueConfirmTitle"
+      @close="closeSheet"
+    >
+      <p v-if="queueRetryReturnOnly" class="sheetMeta">
+        ジョブは最後まで終わっています。原点 (X0 Y0 Z0) へ戻り終えたら、次のジョブの確認を待ちます
+      </p>
+      <p v-else class="sheetInfo">
+        <span class="sheetFile">{{ queueTarget?.fileName }}</span>
+        <span class="sheetMeta">
+          {{ queueTarget?.lineCount.toLocaleString() }} 行 · 先頭から実行 · 完了後に原点 (X0 Y0 Z0) へ戻ります
+        </span>
+      </p>
+      <p v-if="!queueRetryReturnOnly" class="sheetMeta">
+        準備ができていることを確かめてから開始してください。開始の前にリセットの合図を送ります
+      </p>
+      <div class="sheetRow">
+        <button class="btn large strong sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="btn large primary sheetButton" :disabled="!gate.canQueueConfirm.value" @click="confirmQueue">
+          開始する
+        </button>
       </div>
     </PendantSheet>
 
@@ -312,6 +437,8 @@ function runFromMenu(action: () => void): void {
 .center {
   flex: 1;
   min-height: 0;
+  /* キューの帯が出て高さが減っても、中身が下の操作帯に重ならないようにする */
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background-color: var(--bg);
@@ -495,6 +622,59 @@ function runFromMenu(action: () => void): void {
   margin-right: var(--space-2);
   font-size: 12px;
   color: var(--ts);
+}
+.queueList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-height: 50dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.queueItem {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-height: 52px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.queueItem.running {
+  border-color: var(--accent);
+}
+.queueItem.failed {
+  border-color: var(--warning);
+}
+.queueItem.done {
+  opacity: 0.5;
+}
+.queueName {
+  grid-column: 1;
+  font-family: var(--font-mono);
+  font-size: 14px;
+  color: var(--tp);
+  overflow-wrap: anywhere;
+}
+.queueMeta {
+  grid-column: 1;
+  font-size: 12px;
+  color: var(--ts);
+}
+.queueItem.failed .queueMeta {
+  color: var(--warning);
+}
+.queueRemove {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .sheetWarn {
   margin: 0;

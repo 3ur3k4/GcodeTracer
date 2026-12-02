@@ -185,7 +185,8 @@ describe('clear-file', () => {
 })
 
 describe('完了時に原点へ戻る', () => {
-  const RETURN = 'G90 G0 X0 Y0 Z0\n'
+  const LIFT = 'G90 G0 Z0\n'
+  const RETURN = 'G0 X0 Y0\n'
 
   it('既定(無効)では完了後に原点復帰を送らない', async () => {
     const { handlers, transport, state } = setup()
@@ -211,7 +212,22 @@ describe('完了時に原点へ戻る', () => {
     await flushUntilIdle(state)
     await flush()
 
-    expect(transport.writes.filter((w) => w !== '?')).toEqual(['G0 X1\n', 'G0 X2\n', 'G0 X3\n', RETURN])
+    expect(transport.writes.filter((w) => w !== '?')).toEqual(['G0 X1\n', 'G0 X2\n', 'G0 X3\n', LIFT, RETURN])
+  })
+
+  it('原点へ戻るときは先に Z0(ペンを上げた位置)へ上げ、上げられなければ XY を動かさない', async () => {
+    const { handlers, transport } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.gotoWorkZero()
+    await flush()
+    expect(transport.writes.filter((w) => w !== '?')).toEqual([LIFT, RETURN])
+
+    transport.writes.length = 0
+    transport.queueResponse('error:9\r\n')
+    handlers.gotoWorkZero()
+    await flush()
+    expect(transport.writes.filter((w) => w !== '?')).toEqual([LIFT])
   })
 
   it('有効でもエラー停止では原点復帰しない', async () => {

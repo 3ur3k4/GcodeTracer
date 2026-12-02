@@ -17,6 +17,11 @@ import type { ToolPath } from '@/lib/gcodeToPath'
 import { useAppStore } from '@/stores/appStore'
 import { useIpc } from '@/composables/useIpc'
 
+/** G-code の本文を行に分ける(空行は捨てる)。表示用コピーとジョブキューへの追加で同じ分け方を使う。 */
+export function splitGcodeLines(text: string): string[] {
+  return text.split(/\r?\n/).filter((line) => line.trim().length > 0)
+}
+
 export const useGcodeFileStore = defineStore('gcodeFile', () => {
   const fileName = ref('')
   const filePath = ref('')
@@ -39,7 +44,7 @@ export const useGcodeFileStore = defineStore('gcodeFile', () => {
   function load(name: string, text: string, path = ''): void {
     fileName.value = name
     filePath.value = path
-    lines.value = text.split(/\r?\n/).filter((line) => line.trim().length > 0)
+    lines.value = splitGcodeLines(text)
     resumeFromLine.value = 0
     previewActive.value = false
     previewLine.value = 0

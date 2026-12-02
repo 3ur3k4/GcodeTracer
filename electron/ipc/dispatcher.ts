@@ -43,6 +43,11 @@ export interface GatewayHandlers {
   pause(): void
   resume(): void
   cancel(): void
+  // ジョブキュー(electron/job/jobQueue.ts)。本文を持つのはキューだけ。
+  queueAdd(fileName: string, lines: string[]): void
+  queueRemove(id: string): void
+  queueClear(): void
+  queueConfirm(): void
   setPollInterval(ms: number): void
   updateOscSettings(ip: string, port: number, enabled: boolean): void
   updateJobSettings(returnToOriginOnComplete: boolean): void
@@ -123,6 +128,18 @@ export async function dispatchRendererMessage(
       break
     case 'cancel':
       handlers.cancel()
+      break
+    case 'queue-add':
+      handlers.queueAdd(message.fileName, message.lines)
+      break
+    case 'queue-remove':
+      handlers.queueRemove(message.id)
+      break
+    case 'queue-clear':
+      handlers.queueClear()
+      break
+    case 'queue-confirm':
+      handlers.queueConfirm()
       break
     case 'set-poll-interval':
       handlers.setPollInterval(message.ms)

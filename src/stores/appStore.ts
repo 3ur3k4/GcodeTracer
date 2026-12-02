@@ -15,6 +15,7 @@ export const useAppStore = defineStore('app', () => {
   const job = reactive<AppState['job']>(structuredClone(initialAppState.job))
   const osc = reactive<AppState['osc']>(structuredClone(initialAppState.osc))
   const jobSettings = reactive<AppState['jobSettings']>(structuredClone(initialAppState.jobSettings))
+  const queue = reactive<AppState['queue']>(structuredClone(initialAppState.queue))
   const consoleState = reactive<AppState['console']>(structuredClone(initialAppState.console))
   const control = reactive<AppState['control']>(structuredClone(initialAppState.control))
   const diagnostics = reactive<AppState['diagnostics']>(structuredClone(initialAppState.diagnostics))
@@ -31,6 +32,7 @@ export const useAppStore = defineStore('app', () => {
     Object.assign(job, next.job)
     Object.assign(osc, next.osc)
     Object.assign(jobSettings, next.jobSettings)
+    Object.assign(queue, next.queue)
     Object.assign(consoleState, next.console)
     Object.assign(control, next.control)
     Object.assign(diagnostics, next.diagnostics)
@@ -48,5 +50,5 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  return { connection, grbl, job, osc, jobSettings, console: consoleState, control, diagnostics, grblSettings, serialForm, init }
+  return { connection, grbl, job, osc, jobSettings, queue, console: consoleState, control, diagnostics, grblSettings, serialForm, init }
 })

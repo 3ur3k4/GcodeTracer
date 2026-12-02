@@ -159,7 +159,7 @@ onMounted(refreshPorts)
             class="toggle"
             :class="{ on: store.jobSettings.returnToOriginOnComplete }"
             :disabled="!canOperate"
-            title="ジョブがエラーなく完了したら G90 G0 X0 Y0 Z0 でワーク原点へ戻ります"
+            title="ジョブがエラーなく完了したら、Z0 (ペンを上げた位置) へ上げてから X0 Y0 へ戻ります"
             @click="toggleReturnToOrigin"
           >
             <span class="toggleKnob" />

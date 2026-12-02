@@ -41,6 +41,14 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
     port: z.number().int().min(1).max(65535),
     enabled: z.boolean(),
   }),
+  // ジョブキュー(electron/job/jobQueue.ts)。複数のファイルを積み、1 本ごとに確認待ちで止める。
+  // 本文(lines)はキューの中だけに持ち、AppState には載せない(load-file と同じ理由)。
+  z.object({ type: z.literal('queue-add'), fileName: z.string().min(1), lines: z.array(z.string()) }),
+  z.object({ type: z.literal('queue-remove'), id: z.string().min(1) }),
+  z.object({ type: z.literal('queue-clear') }),
+  // 準備完了・確認待ちでは次のジョブを、停止中は止まったジョブを先頭からやり直す。
+  // 開始の前にリセットの合図(OSC)を送り、少し待ってから始める。
+  z.object({ type: z.literal('queue-confirm') }),
   // ジョブ完走時の自動動作の設定。機械操作を伴うため Main(state.ts)が単一保持する。
   z.object({ type: z.literal('update-job-settings'), returnToOriginOnComplete: z.boolean() }),
   // GRBL の設定値を `$$` で読み直す(表示用)。値の書き込み(`$N=`)は UI からは送らない。
@@ -126,6 +134,31 @@ export const consoleLineSchema = z.object({
 })
 export type ConsoleLine = z.infer<typeof consoleLineSchema>
 
+// ジョブキューの局面(electron/job/jobQueue.ts)。
+// idle: 空 / ready: 積んであり未開始 / resetting: リセットの合図を送り開始を待っている /
+// running: 実行中 / returning: 完走して原点へ戻っている / awaiting-confirm: 次の確認待ち /
+// stopped: 異常・中断で止まった(人の対処待ち) / finished: 全部終えて待機
+export const queuePhaseSchema = z.enum([
+  'idle',
+  'ready',
+  'resetting',
+  'running',
+  'returning',
+  'awaiting-confirm',
+  'stopped',
+  'finished',
+])
+export type QueuePhase = z.infer<typeof queuePhaseSchema>
+
+export const queueItemSchema = z.object({
+  id: z.string(),
+  fileName: z.string(),
+  lineCount: z.number().int(),
+  // pending: 未実行 / running: 実行中(リセット待ち・原点復帰を含む) / done: 完走 / failed: 異常・中断で止まった
+  status: z.enum(['pending', 'running', 'done', 'failed']),
+})
+export type QueueItem = z.infer<typeof queueItemSchema>
+
 // GRBL の設定値 1 項目(`$$` の応答 1 行、またはコンソールで書き込んだ値)。
 // 値は GRBL が返した文字列のまま(桁を保つ)。名前・単位・意味の読み下しは表示専用の辞書
 // (shared/grblSettingsCatalog.ts)が番号から引く。
@@ -169,6 +202,11 @@ export const appStateSchema = z.object({
   // 中断(cancel)・エラー停止では戻らない。
   jobSettings: z.object({
     returnToOriginOnComplete: z.boolean(),
+  }),
+  // ジョブキュー。本文は載せない(識別に足る情報と局面だけ)。
+  queue: z.object({
+    phase: queuePhaseSchema,
+    items: z.array(queueItemSchema),
   }),
   // GRBL の設定値(`$$`)。取得は手動と接続直後の 1 回だけ。切断で空に戻す(別の基板に繋ぎ替えうるため)。
   grblSettings: z.object({
@@ -214,6 +252,7 @@ export const initialAppState: AppState = {
   job: { running: false, paused: false, currentLine: 0, sentLine: 0, totalLines: 0, fileName: null, loadedLines: 0 },
   osc: { ip: '127.0.0.1', port: 9000, enabled: false },
   jobSettings: { returnToOriginOnComplete: false },
+  queue: { phase: 'idle', items: [] },
   grblSettings: { entries: [], loading: false, fetchedAt: null, lastErrorCode: null },
   console: { lines: [], hasError: false },
   control: { holderId: null },
