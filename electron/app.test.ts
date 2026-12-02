@@ -606,4 +606,55 @@ describe('GRBL の設定値($$)', () => {
 
     expect(state.getState().grblSettings.loading).toBe(false)
   })
+
+  it('取得中に GRBL が起動し直したら(ok が来ない)、打ち切って取り直す', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse('') // ブートローダ中に送った $$ は失われ、何も返らない
+
+    handlers.refreshGrblSettings()
+    await flush()
+    expect(state.getState().grblSettings.loading).toBe(true)
+
+    transport.queueResponse(SETTINGS_RESPONSE)
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    await flush()
+
+    expect(transport.writes.filter((w) => w === '$$\n')).toHaveLength(2)
+    const settings = state.getState().grblSettings
+    expect(settings.loading).toBe(false)
+    expect(settings.entries).toHaveLength(3)
+  })
+
+  it('コンソールの $N=値 にコメントが付いていても、送った値(コメントを除いたもの)を反映する', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+
+    handlers.sendCommand('$130=480;new travel')
+    await flush()
+
+    expect(transport.writes).toContain('$130=480\n')
+    expect(state.getState().grblSettings.entries.find((e) => e.id === 130)).toMatchObject({ value: '480' })
+  })
+
+  it('ソフトリセットで打ち切った後に遅れて届いた設定行は一覧に混ぜない', async () => {
+    const { handlers, transport, state } = setup()
+    await handlers.connect('/dev/mock-grbl', 115200)
+    transport.queueResponse('')
+
+    handlers.refreshGrblSettings()
+    await flush()
+    // 0x18 がキューを追い越し、出しかけの $$ 応答が welcome より先に届く
+    transport.emit('$0=10\r\n$1=25\r\n')
+    handlers.softReset()
+    transport.emit('$2=0\r\n')
+    await flush()
+
+    expect(state.getState().grblSettings.entries).toEqual([])
+    expect(state.getState().console.lines.map((l) => l.text)).not.toContain('$2=0')
+
+    // welcome の後に届いた設定行は、従来どおり一覧へ反映する
+    transport.emit('$3=1\r\n')
+    expect(state.getState().grblSettings.entries.map((e) => e.id)).toEqual([3])
+  })
 })

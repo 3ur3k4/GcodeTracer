@@ -28,6 +28,11 @@ export class GrblState {
   // `$$` の取得中に受け取った設定行。ok で確定して grblSettings.entries を置き換える(途中の値を見せない)。
   // echo: 応答行をコンソールにも出すか(利用者がコンソールで `$$` を打ったときだけ true)。
   private settingsFetch: { echo: boolean; buffer: Map<number, string> } | null = null
+  /**
+   * 取得を打ち切った後、次の welcome までに届く設定行は捨てる。ソフトリセット(0x18)はキューを追い越すため、
+   * GRBL が出しかけていた `$$` の応答が遅れて届く。途中までの値を読み込んだ値として一覧に混ぜない。
+   */
+  private discardLateSettingLines = false
   private emitter = new EventEmitter()
 
   constructor(initial: AppState = structuredClone(initialAppState)) {
@@ -159,6 +164,7 @@ export class GrblState {
   /** `$$` を送る直前に呼ぶ。応答の設定行は ok まで溜めておく。 */
   beginGrblSettingsFetch(echo: boolean): void {
     this.settingsFetch = { echo, buffer: new Map() }
+    this.discardLateSettingLines = false
     this.state.grblSettings = { ...this.state.grblSettings, loading: true }
     this.notify()
   }
@@ -187,6 +193,7 @@ export class GrblState {
   abortGrblSettingsFetch(): void {
     if (!this.settingsFetch && !this.state.grblSettings.loading) return
     this.settingsFetch = null
+    this.discardLateSettingLines = true
     this.state.grblSettings = { ...this.state.grblSettings, loading: false }
     this.notify()
   }
@@ -200,6 +207,7 @@ export class GrblState {
   /** 切断時に呼ぶ。別の基板に繋ぎ替えうるため、前の機体の値を残さない。 */
   clearGrblSettings(): void {
     this.settingsFetch = null
+    this.discardLateSettingLines = false
     this.state.grblSettings = structuredClone(initialAppState.grblSettings)
     this.notify()
   }
@@ -250,6 +258,7 @@ export class GrblState {
         this.appendConsoleLine('rx', `[${event.message}]`)
         return
       case 'welcome':
+        this.discardLateSettingLines = false
         this.appendConsoleLine('info', event.raw)
         return
       case 'setting':
@@ -259,6 +268,8 @@ export class GrblState {
           if (this.settingsFetch.echo) this.appendConsoleLine('rx', event.raw)
           return
         }
+        // 打ち切った取得の応答が遅れて届いたもの。診断ログには rx として残る。
+        if (this.discardLateSettingLines) return
         // 取得中でないのに届いた設定行(由来不明)。値は一覧へ反映し、従来どおりコンソールにも出す。
         this.upsertGrblSetting({ id: event.id, value: event.value, source: 'report', updatedAt: Date.now() })
         this.appendConsoleLine('rx', event.raw)

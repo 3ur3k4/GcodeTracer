@@ -4,6 +4,7 @@
  */
 import { GrblState } from './grbl/state'
 import { GrblParser, parseSettingAssignment } from './grbl/parser'
+import { sanitizeGcodeLine } from './grbl/sanitize'
 import { GrblScheduler, type AckResult } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
 import { LoadedJob } from './job/loadedJob'
@@ -204,9 +205,15 @@ export function createApp(deps: AppDeps): App {
         for (const event of connParser.feed(chunk)) {
           log.recordRx(event)
           state.applyGrblEvent(event)
-          if (event.type === 'welcome' && !settingsRequested && !state.getState().job.running) {
-            settingsRequested = true
-            fetchGrblSettings(false)
+          if (event.type === 'welcome') {
+            // 取得中に GRBL が起動し直した(ソフトリセットなしの再起動・ブートローダ中に送った $$ が失われた)
+            // ときは、その $$ の ok はもう来ない。読み込み中のまま固まらないよう打ち切って取り直す。
+            const fetchLost = state.getState().grblSettings.loading
+            if (fetchLost) state.abortGrblSettingsFetch()
+            if ((fetchLost || !settingsRequested) && !state.getState().job.running) {
+              settingsRequested = true
+              fetchGrblSettings(false)
+            }
           }
           if (event.type === 'status') connScheduler.notifyStatusReceived()
           else if (event.type === 'ok') connScheduler.onAck({ ok: true })
@@ -273,7 +280,8 @@ export function createApp(deps: AppDeps): App {
         return
       }
       // 設定の書き込み(`$N=値`)は、ok が返ったらその値を設定値の一覧に反映する。
-      const assignment = parseSettingAssignment(trimmed)
+      // 判定は実際に送る行(コメント・非ASCIIを除いた後)で行う。`$130=480;メモ` は `$130=480` として送られる。
+      const assignment = parseSettingAssignment(sanitizeGcodeLine(trimmed))
       enqueueLogged(trimmed, (result) => {
         if (result.ok && assignment) state.applyGrblSettingWrite(assignment.id, assignment.value)
       })
