@@ -71,6 +71,20 @@ export function useIpc() {
     cancel(): void {
       dispatch({ type: 'cancel' })
     },
+    // ジョブキュー。本文はキュー(サーバ側)だけが持つ。
+    queueAdd(fileName: string, lines: string[]): void {
+      dispatch({ type: 'queue-add', fileName, lines: Array.from(lines) })
+    },
+    queueRemove(id: string): void {
+      dispatch({ type: 'queue-remove', id })
+    },
+    queueClear(): void {
+      dispatch({ type: 'queue-clear' })
+    },
+    // 準備完了・確認待ちでは次のジョブを、停止中は止まったジョブをやり直す。
+    queueConfirm(): void {
+      dispatch({ type: 'queue-confirm' })
+    },
     setPollInterval(ms: number): void {
       dispatch({ type: 'set-poll-interval', ms })
     },

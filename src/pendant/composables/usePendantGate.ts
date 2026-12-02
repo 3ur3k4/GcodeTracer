@@ -26,6 +26,10 @@ export function usePendantGate() {
   const paused = computed(() => store.job.paused)
   /** サーバにファイルが登録されているか。ローカルの表示用コピーではなくこちらで判定する(§14.7)。 */
   const jobLoaded = computed(() => store.job.loadedLines > 0)
+  /** ジョブキューがリセット待ち・実行中・原点復帰中か。この間はサーバが手動の登録・開始を拒否する。 */
+  const queueActive = computed(() => ['resetting', 'running', 'returning'].includes(store.queue.phase))
+  /** 確認で次へ進める(またはやり直せる)局面か。 */
+  const queueWaiting = computed(() => ['ready', 'awaiting-confirm', 'stopped'].includes(store.queue.phase))
 
   /** 全操作の前提: 経路が生きていて、かつ自分が制御権を持っている。 */
   const operable = computed(() => linkConnected.value && iAmController.value)
@@ -44,6 +48,7 @@ export function usePendantGate() {
     jobActive,
     paused,
     jobLoaded,
+    queueActive,
 
     // 操作可否(§3.2 の表と 1:1)
     canJog: idle,
@@ -54,7 +59,7 @@ export function usePendantGate() {
     canHome: idle,
     canUnlock: computed(() => machineReady.value && isAlarm.value),
     canStart: computed(
-      () => machineReady.value && jobLoaded.value && !jobActive.value && !isAlarm.value,
+      () => machineReady.value && jobLoaded.value && !jobActive.value && !isAlarm.value && !queueActive.value,
     ),
     canResume: computed(() => machineReady.value && paused.value),
     canPause: computed(() => machineReady.value && jobActive.value && !paused.value),
@@ -65,7 +70,14 @@ export function usePendantGate() {
      * サーバが拒否する(再開先が変わるため / §14.7)ので無効にする。デスクトップのような
      * 「停止して読み込む」はペンダントでは提供しない(手元での誤爆でジョブを失わないため)。
      */
-    canLoadFile: computed(() => operable.value && !jobActive.value),
+    canLoadFile: computed(() => operable.value && !jobActive.value && !queueActive.value),
+    /** キューの確認(次のジョブの開始・やり直し)。機械が開始できる状態で、キューが確認を待っているとき。 */
+    canQueueConfirm: computed(
+      () => machineReady.value && !jobActive.value && !isAlarm.value && queueWaiting.value,
+    ),
+    /** キューへの追加・未実行のものの削除。機械は動かないためシリアル接続は不要。 */
+    canQueueEdit: operable,
+    canQueueClear: computed(() => operable.value && !queueActive.value && store.queue.items.length > 0),
     /** 制御権の取得・解放はシリアル接続に依らない(接続前でも取れる)。 */
     canAcquire: computed(() => linkConnected.value && controlAvailable.value),
     canRelease: computed(() => linkConnected.value && iAmController.value),

@@ -7,6 +7,7 @@ import { GrblParser } from './grbl/parser'
 import { GrblScheduler, type AckResult } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
 import { LoadedJob } from './job/loadedJob'
+import { JobQueue } from './job/jobQueue'
 import { OscBridge } from './osc/oscBridge'
 import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
@@ -26,7 +27,15 @@ export interface AppDeps {
   settingsStore: SettingsStore
   // 診断ログ(不具合の原因追跡用)。保存先はエントリポイントが決める。テストはメモリの出力先を渡す。
   diagnosticLog: DiagnosticLog
+  /** ジョブキューがリセットの合図を送ってから次のジョブを始めるまでの待ち(ms)。省略時は QUEUE_RESET_DELAY_MS。 */
+  queueResetDelayMs?: number
 }
+
+/**
+ * リセットの合図から次のジョブの開始までの既定の待ち。受け手(映像側)がページを読み直す場合でも、
+ * 読み直しが終わる前に座標が届いて最初の点が欠けないようにする。
+ */
+export const QUEUE_RESET_DELAY_MS = 2000
 
 export interface App {
   dispose(): Promise<void>
@@ -73,10 +82,13 @@ export function createApp(deps: AppDeps): App {
    * 送信行をコンソールへ記録してキューに積む。ok/error は scheduler の FIFO が「この行自身」の
    * 完了として返すので、それを tx 行の ack に反映する(表示側で ok を推測させない)。
    */
-  function enqueueLogged(command: string): void {
+  function enqueueLogged(command: string, onDone?: (result: AckResult) => void): void {
     if (!scheduler) return
     const id = state.appendConsoleLine('tx', command, false, 'pending')
-    scheduler.enqueue(command, (result) => state.resolveConsoleAck(id, result))
+    scheduler.enqueue(command, (result) => {
+      state.resolveConsoleAck(id, result)
+      onDone?.(result)
+    })
   }
 
   /** コンソールに出さない補助行(例: ジョグ後の G90)。成功は黙って流し、失敗だけは理由を残す。 */
@@ -93,7 +105,8 @@ export function createApp(deps: AppDeps): App {
    * また一時停止の clearQueue() で黙って破棄されてしまう。
    */
   function rejectIfJobRunning(what: string): boolean {
-    if (!state.getState().job.running) return false
+    // キューのリセット待ち・原点復帰の間も、ジョブの合間として同じく拒否する(次のジョブの座標系を壊さないため)。
+    if (!state.getState().job.running && !jobQueue.isActive()) return false
     state.appendConsoleLine('info', `ジョブ実行中は${what}できません(停止してから操作してください)`)
     return true
   }
@@ -113,8 +126,43 @@ export function createApp(deps: AppDeps): App {
     enqueueLogged('G90 G0 X0 Y0 Z0')
   }
 
-  /** ジョブ完走時の自動動作(設定で切り替え)。 */
+  /**
+   * ジョブキュー。1 本の実行は jobRunner / loadedJob のままで、キューは何本目かと局面だけを持つ。
+   * キューのジョブは設定に関わらず完走後に原点へ戻り、戻り終えてから確認待ちになる。
+   */
+  const jobQueue = new JobQueue({
+    state,
+    startJob(fileName, lines) {
+      if (!scheduler || !jobRunner) return 'シリアルが接続されていません'
+      if (state.getState().job.running) return '別のジョブが実行中です'
+      loadedJob.load(fileName, lines)
+      publishLoadedJob()
+      jobRunner.start(loadedJob.getLines(), 0)
+      return null
+    },
+    returnToOrigin(onDone) {
+      if (!scheduler) return false
+      state.appendConsoleLine('info', 'ジョブ完了: 原点へ戻ります')
+      enqueueLogged('G90 G0 X0 Y0 Z0', (result) => onDone(result.ok))
+      return true
+    },
+    signalReset: () => oscBridge.sendReset(),
+    resetDelayMs: deps.queueResetDelayMs ?? QUEUE_RESET_DELAY_MS,
+  })
+
+  /** キューの実行中(リセット待ち・原点復帰を含む)は手動の登録・開始を拒否する。 */
+  function rejectIfQueueActive(what: string): boolean {
+    if (!jobQueue.isActive()) return false
+    state.appendConsoleLine('info', `キューの実行中は${what}できません(停止してから操作してください)`)
+    return true
+  }
+
+  /** ジョブ完走時の自動動作(設定で切り替え)。キューのジョブはキューが原点復帰まで受け持つ。 */
   function onJobComplete(): void {
+    if (jobQueue.isActive()) {
+      jobQueue.onJobComplete()
+      return
+    }
     if (!state.getState().jobSettings.returnToOriginOnComplete) return
     state.appendConsoleLine('info', 'ジョブ完了: 原点へ戻ります')
     enqueueGotoWorkZero()
@@ -127,6 +175,7 @@ export function createApp(deps: AppDeps): App {
     // 接続が失われた時点でジョブは継続不能。running を残すと以後 load-file が永久に拒否されるため、
     // ここで確実に停止状態へ落とす(ロード済みの lines 自体は保持したまま)。
     if (jobRunner?.isRunning()) jobRunner.cancel()
+    jobQueue.abort('シリアル接続が切れました')
     transport = null
     parser = null
     scheduler = null
@@ -170,7 +219,7 @@ export function createApp(deps: AppDeps): App {
       transport = t
       parser = connParser
       scheduler = connScheduler
-      jobRunner = new JobRunner(connScheduler, state, onJobComplete)
+      jobRunner = new JobRunner(connScheduler, state, onJobComplete, () => jobQueue.onJobHalt())
 
       t.onData((chunk) => {
         // 切断後に遅れて届いたデータは捨てる(この接続のパーサが現役でなければ何もしない)。
@@ -178,8 +227,11 @@ export function createApp(deps: AppDeps): App {
         for (const event of connParser.feed(chunk)) {
           log.recordRx(event)
           state.applyGrblEvent(event)
-          if (event.type === 'status') connScheduler.notifyStatusReceived()
-          else if (event.type === 'ok') connScheduler.onAck({ ok: true })
+          if (event.type === 'status') {
+            connScheduler.notifyStatusReceived()
+            jobQueue.onStatus(event.machineState)
+          } else if (event.type === 'alarm') jobQueue.abort('アラームが発生しました')
+          if (event.type === 'ok') connScheduler.onAck({ ok: true })
           else if (event.type === 'error') {
             // 対応する送信が無い error(ソフトリセット直後に遅れて届いた等)も、黙って捨てずに表示する。
             // 対応の無い ok は情報が無いので表示しない。
@@ -285,10 +337,12 @@ export function createApp(deps: AppDeps): App {
     softReset() {
       if (!scheduler) return
       state.appendConsoleLine('tx', 'Ctrl-X (soft reset)')
+      jobQueue.abort('ソフトリセットしました')
       resetScheduler()
     },
 
     loadFile(fileName, lines) {
+      if (rejectIfQueueActive('ファイルを読み込')) return
       // 実行中(一時停止中を含む)の差し替えは再開先を変えてしまうため拒否する(設計書 §14.7)。
       // 黙って無視せず、拒否したことを全クライアントへ通知する。
       if (state.getState().job.running) {
@@ -300,6 +354,7 @@ export function createApp(deps: AppDeps): App {
     },
 
     clearFile() {
+      if (rejectIfQueueActive('ファイルを破棄')) return
       if (state.getState().job.running) {
         state.appendConsoleLine('info', 'ジョブ実行中はファイルを破棄できません(停止してから操作してください)')
         return
@@ -311,6 +366,7 @@ export function createApp(deps: AppDeps): App {
     start(startLine) {
       if (!scheduler || !jobRunner) return
       if (state.getState().job.running) return
+      if (rejectIfQueueActive('手動で開始')) return
       if (loadedJob.isEmpty()) {
         state.appendConsoleLine('info', '実行するファイルが読み込まれていません')
         return
@@ -330,10 +386,40 @@ export function createApp(deps: AppDeps): App {
     },
 
     cancel() {
+      jobQueue.abort('停止しました')
       jobRunner?.cancel()
       // pauseでFeed Hold(!を送信)している場合、GRBLがHold状態のままになるため
       // ソフトリセットでIdle状態に戻す。schedulerのinFlight/bufferUsedも同時にリセットされる。
       resetScheduler()
+    },
+
+    queueAdd(fileName, lines) {
+      jobQueue.add(fileName, lines)
+    },
+
+    queueRemove(id) {
+      jobQueue.remove(id)
+    },
+
+    queueClear() {
+      jobQueue.clear()
+    },
+
+    queueConfirm() {
+      const current = state.getState()
+      if (!scheduler || !jobRunner) {
+        state.appendConsoleLine('info', 'シリアルが接続されていません')
+        return
+      }
+      if (current.job.running) {
+        state.appendConsoleLine('info', 'ジョブの実行中はキューを進められません')
+        return
+      }
+      if (current.grbl.machineState === 'Alarm') {
+        state.appendConsoleLine('info', 'アラーム中はキューを進められません(解除してから操作してください)')
+        return
+      }
+      jobQueue.confirm()
     },
 
     setPollInterval(ms) {
@@ -368,6 +454,7 @@ export function createApp(deps: AppDeps): App {
   return {
     async dispose() {
       gateway.stop()
+      jobQueue.dispose()
       oscBridge.stop()
       if (transport) {
         const t = transport

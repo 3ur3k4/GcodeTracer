@@ -1,10 +1,14 @@
 /**
- * grbl/state.ts の状態変化を購読し、ワーク座標(WPos)をOSCで送信するのみを担う。
+ * grbl/state.ts の状態変化を購読し、ワーク座標(WPos)をOSCで送信する。
  * Renderer描画レートとは無関係に、状態が変化した時点で即座に送信する。
+ * もう 1 つ、ジョブキューが次のジョブを始める前の「リセットの合図」(sendReset)を同じ送信先へ送る。
  */
 import { UDPPort } from 'osc'
 import type { GrblState } from '../grbl/state'
 import type { AppState } from '../../shared/ipcContract'
+
+/** ジョブキューが次のジョブを始める前に送るリセットの合図。 */
+export const OSC_ADDRESS_RESET = '/gcodeTracer/reset'
 
 export class OscBridge {
   private readonly state: GrblState
@@ -32,6 +36,21 @@ export class OscBridge {
     this.unsubscribe?.()
     this.unsubscribe = null
     this.closePort()
+  }
+
+  /**
+   * リセットの合図(`/gcodeTracer/reset`、引数なし)を送る。受け手(映像側など)が描画を最初からにするための合図で、
+   * 何をするかは受け手が決める。送信先は座標と同じ。OSC が無効・準備中なら送らずに false を返す。
+   */
+  sendReset(): boolean {
+    if (!this.appliedSettings?.enabled || !this.portReady || !this.port) return false
+    try {
+      this.port.send({ address: OSC_ADDRESS_RESET, args: [] }, this.appliedSettings.ip, this.appliedSettings.port)
+      return true
+    } catch (err) {
+      this.onError(err)
+      return false
+    }
   }
 
   private handleChange(appState: AppState): void {

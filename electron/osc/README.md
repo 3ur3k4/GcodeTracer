@@ -2,7 +2,9 @@
 
 ## 責務
 
-- `oscBridge.ts`: `grbl/state.ts` の状態変化(`onChange`)を購読し、ワーク座標(WPos)をOSCで送信するのみ。
+- `oscBridge.ts`: `grbl/state.ts` の状態変化(`onChange`)を購読し、ワーク座標(WPos)を `/gcodeTracer/position` で送信する。
+  - もう 1 つ、ジョブキュー(`job/jobQueue.ts`)が次のジョブを始める前に、`sendReset()` で `/gcodeTracer/reset`(引数なし)を
+    同じ送信先へ送る。受け手が描画を最初からにするための合図で、何をするかは受け手が決める。呼ぶのは `app.ts` が注入した関数だけ。
 
 ## やってはいけないこと(不変条件)
 

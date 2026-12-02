@@ -60,6 +60,12 @@ export class GrblState {
     this.notify()
   }
 
+  /** ジョブキューの状態(electron/job/jobQueue.ts が単一の書き手)。 */
+  setQueue(queue: AppState['queue']): void {
+    this.state.queue = structuredClone(queue)
+    this.notify()
+  }
+
   /** 制御権を保持するクライアント(設計書 §8)。null で解放。単一保持者はここ。 */
   setControlHolder(holderId: string | null): void {
     if (this.state.control.holderId === holderId) return
