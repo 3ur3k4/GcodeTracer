@@ -142,9 +142,20 @@ export function createApp(deps: AppDeps): App {
     state.abortGrblSettingsFetch()
   }
 
-  /** ワーク原点(X0 Y0 Z0)への早送り。手動の「原点へ戻る」とジョブ完走時の自動復帰で共有する。 */
-  function enqueueGotoWorkZero(): void {
-    enqueueLogged('G90 G0 X0 Y0 Z0')
+  /**
+   * ワーク原点(X0 Y0 Z0)への早送り。手動の「原点へ戻る」・ジョブ完走時の自動復帰・キューの原点復帰で共有する。
+   * この機械では Z0 がペンを上げた位置。XY と同時に動かすと、ペンが下りたまま斜めに引きずられるので、
+   * 先に Z0 へ上げ、その ok を待ってから XY を動かす。Z0 へ上げられなかったら XY は動かさない。
+   * onDone: XY の移動の ok / error(上げられなかったときは false)。
+   */
+  function enqueueGotoWorkZero(onDone?: (ok: boolean) => void): void {
+    enqueueLogged('G90 G0 Z0', (lift) => {
+      if (!lift.ok) {
+        onDone?.(false)
+        return
+      }
+      enqueueLogged('G0 X0 Y0', (move) => onDone?.(move.ok))
+    })
   }
 
   /**
@@ -169,7 +180,7 @@ export function createApp(deps: AppDeps): App {
     returnToOrigin(onDone) {
       if (!scheduler) return false
       state.appendConsoleLine('info', 'ジョブ完了: 原点へ戻ります')
-      enqueueLogged('G90 G0 X0 Y0 Z0', (result) => onDone(result.ok))
+      enqueueGotoWorkZero(onDone)
       return true
     },
     signalReset: () => oscBridge.sendReset(),

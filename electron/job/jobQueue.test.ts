@@ -315,12 +315,12 @@ describe('JobQueue(composition root 経由)', () => {
 
     expect(state().getState().queue.phase).toBe('awaiting-confirm')
     const sent = () => transport.writes.filter((w) => w !== '?')
-    expect(sent()).toEqual(['G0 X1\n', 'G90 G0 X0 Y0 Z0\n'])
+    expect(sent()).toEqual(['G0 X1\n', 'G90 G0 Z0\n', 'G0 X0 Y0\n'])
 
     // 確認するまで 2 本目は始まらない(上の expect)。確認で 2 本目を流し切る
     handlers().queueConfirm()
     await run(DELAY + 1000)
-    expect(sent()).toEqual(['G0 X1\n', 'G90 G0 X0 Y0 Z0\n', 'G0 X2\n', 'G90 G0 X0 Y0 Z0\n'])
+    expect(sent()).toEqual(['G0 X1\n', 'G90 G0 Z0\n', 'G0 X0 Y0\n', 'G0 X2\n', 'G90 G0 Z0\n', 'G0 X0 Y0\n'])
     expect(state().getState().queue.phase).toBe('finished')
     expect(state().getState().job.fileName).toBe('b.gcode')
 
@@ -366,7 +366,7 @@ describe('JobQueue(composition root 経由)', () => {
     handlers().jog(1, 0, 0, 1)
     await run(DELAY + 1000)
 
-    expect(transport.writes.filter((w) => w !== '?')).toEqual(['G0 X1\n', 'G90 G0 X0 Y0 Z0\n'])
+    expect(transport.writes.filter((w) => w !== '?')).toEqual(['G0 X1\n', 'G90 G0 Z0\n', 'G0 X0 Y0\n'])
     expect(state().getState().job.fileName).toBe('a.gcode')
     await app.dispose()
   })
