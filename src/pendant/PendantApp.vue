@@ -112,17 +112,38 @@ function onQueueFilesChange(event: Event): void {
   input.value = ''
   void (async () => {
     for (const file of files) {
-      const text = await file.text()
-      ipc.queueAdd(file.name, splitGcodeLines(text))
+      // 1 つ読めなくても(iOS のファイル提供元の権限切れなど)残りは積む。失敗は診断ログへ送る。
+      try {
+        const text = await file.text()
+        ipc.queueAdd(file.name, splitGcodeLines(text))
+      } catch (err) {
+        ipc.reportClientError(
+          'pendant:queue-add',
+          `キューに積むファイルを読めませんでした(${file.name}): ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
     }
   })()
 }
+
+/**
+ * 停止中に確認でやり直すのが原点復帰だけか。原点復帰の途中で止まったジョブは完了扱い(failed にならない)なので、
+ * 停止中に failed の項目が無ければ原点復帰の途中で止まったとわかる(jobQueue.ts の stop)。
+ */
+const queueRetryReturnOnly = computed(
+  () => store.queue.phase === 'stopped' && !store.queue.items.some((i) => i.status === 'failed'),
+)
 
 /** 確認シートに出す対象。停止中は止まったジョブ、それ以外は次の未実行のジョブ。 */
 const queueTarget = computed(() => {
   const items = store.queue.items
   if (store.queue.phase === 'stopped') return items.find((i) => i.status === 'failed') ?? null
   return items.find((i) => i.status === 'pending') ?? null
+})
+
+const queueConfirmTitle = computed(() => {
+  if (queueRetryReturnOnly.value) return '原点へ戻ります'
+  return store.queue.phase === 'stopped' ? '止まったジョブをやり直します' : '次のジョブを開始します'
 })
 
 const QUEUE_STATUS_TEXT = { pending: '未実行', running: '実行中', done: '完了', failed: '停止' } as const
@@ -308,7 +329,7 @@ function runFromMenu(action: () => void): void {
           <span class="queueMeta">{{ item.lineCount.toLocaleString() }} 行 · {{ QUEUE_STATUS_TEXT[item.status] }}</span>
           <button
             v-if="item.status === 'pending'"
-            class="queueRemove"
+            class="btn large queueRemove"
             aria-label="キューから外す"
             :disabled="!gate.canQueueEdit.value"
             @click="ipc.queueRemove(item.id)"
@@ -318,33 +339,38 @@ function runFromMenu(action: () => void): void {
         </li>
       </ol>
       <div class="sheetRow">
-        <button class="sheetButton" :disabled="!gate.canQueueEdit.value" @click="openQueuePicker">
+        <button class="btn large strong sheetButton" :disabled="!gate.canQueueEdit.value" @click="openQueuePicker">
           ファイルを追加
         </button>
-        <button class="sheetButton danger" :disabled="!gate.canQueueClear.value" @click="clearQueue">
+        <button class="btn large danger sheetButton" :disabled="!gate.canQueueClear.value" @click="clearQueue">
           すべて消去
         </button>
       </div>
       <div class="sheetRow">
-        <button class="sheetButton wide" @click="closeSheet">閉じる</button>
+        <button class="btn large strong sheetButton wide" @click="closeSheet">閉じる</button>
       </div>
     </PendantSheet>
 
     <PendantSheet
       :open="sheet === 'queueConfirm'"
-      :title="store.queue.phase === 'stopped' ? '止まったジョブをやり直します' : '次のジョブを開始します'"
+      :title="queueConfirmTitle"
       @close="closeSheet"
     >
-      <p class="sheetInfo">
+      <p v-if="queueRetryReturnOnly" class="sheetMeta">
+        ジョブは最後まで終わっています。原点 (X0 Y0 Z0) へ戻り終えたら、次のジョブの確認を待ちます
+      </p>
+      <p v-else class="sheetInfo">
         <span class="sheetFile">{{ queueTarget?.fileName }}</span>
         <span class="sheetMeta">
           {{ queueTarget?.lineCount.toLocaleString() }} 行 · 先頭から実行 · 完了後に原点 (X0 Y0 Z0) へ戻ります
         </span>
       </p>
-      <p class="sheetMeta">準備ができていることを確かめてから開始してください。開始の前にリセットの合図を送ります</p>
+      <p v-if="!queueRetryReturnOnly" class="sheetMeta">
+        準備ができていることを確かめてから開始してください。開始の前にリセットの合図を送ります
+      </p>
       <div class="sheetRow">
-        <button class="sheetButton" @click="closeSheet">キャンセル</button>
-        <button class="sheetButton primary" :disabled="!gate.canQueueConfirm.value" @click="confirmQueue">
+        <button class="btn large strong sheetButton" @click="closeSheet">キャンセル</button>
+        <button class="btn large primary sheetButton" :disabled="!gate.canQueueConfirm.value" @click="confirmQueue">
           開始する
         </button>
       </div>
@@ -649,13 +675,6 @@ function runFromMenu(action: () => void): void {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: transparent;
-  color: var(--ts);
-}
-.queueRemove:disabled {
-  opacity: 0.3;
 }
 .sheetWarn {
   margin: 0;

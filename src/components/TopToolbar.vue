@@ -59,7 +59,11 @@ watch(
   },
 )
 const pauseActive = computed(() => store.grbl.machineState === 'Run')
-const stopActive = computed(() => store.grbl.machineState === 'Run' || store.grbl.machineState === 'Hold')
+// ジョブキューのリセット待ち・原点復帰の間(機械は Idle のことがある)も止められるようにする(cancel がキューも止める)
+const queueActive = computed(() => ['resetting', 'running', 'returning'].includes(store.queue.phase))
+const stopActive = computed(
+  () => store.grbl.machineState === 'Run' || store.grbl.machineState === 'Hold' || queueActive.value,
+)
 const isLocked = computed(() => store.grbl.machineState === 'Alarm')
 
 const progressPercent = computed(() => {

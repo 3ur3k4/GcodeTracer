@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 const ports: FakeUdpPort[] = []
 class FakeUdpPort extends EventEmitter {
   sendImpl: () => void = () => {}
+  sent: { address: string }[] = []
   constructor() {
     super()
     ports.push(this)
@@ -13,7 +14,8 @@ class FakeUdpPort extends EventEmitter {
     queueMicrotask(() => this.emit('ready'))
   }
   close(): void {}
-  send(): void {
+  send(message: { address: string }): void {
+    this.sent.push(message)
     this.sendImpl()
   }
 }
@@ -46,5 +48,29 @@ describe('OscBridge のエラー', () => {
 
     expect(() => state.applyGrblEvent({ type: 'status', machineState: 'Idle', wpos: { x: 1, y: 0, z: 0 }, raw: '' })).not.toThrow()
     expect(onError).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('OscBridge のリセットの合図', () => {
+  it('合図の後は、位置が前回と同じでも次の状態報告で送り直す(受け手が描き始めの点を欠かさない)', async () => {
+    const state = new GrblState()
+    const bridge = new OscBridge(state)
+    bridge.start()
+    state.setOscSettings({ enabled: true })
+    await Promise.resolve()
+    const port = ports.at(-1)!
+    const origin = { type: 'status', machineState: 'Idle', wpos: { x: 0, y: 0, z: 0 }, raw: '' } as const
+
+    state.applyGrblEvent(origin)
+    state.applyGrblEvent(origin)
+    expect(port.sent.map((m) => m.address)).toEqual(['/gcodeTracer/position'])
+
+    expect(bridge.sendReset()).toBe(true)
+    state.applyGrblEvent(origin)
+    expect(port.sent.map((m) => m.address)).toEqual([
+      '/gcodeTracer/position',
+      '/gcodeTracer/reset',
+      '/gcodeTracer/position',
+    ])
   })
 })

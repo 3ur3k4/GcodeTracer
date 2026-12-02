@@ -35,8 +35,11 @@ export function usePendantGate() {
   const operable = computed(() => linkConnected.value && iAmController.value)
   /** 機械を触れる状態(上記に加えてシリアルが繋がっている)。 */
   const machineReady = computed(() => operable.value && serialConnected.value)
-  /** 動かして安全な状態(ジョブが走っておらず、アラームでもない)。 */
-  const idle = computed(() => machineReady.value && !jobActive.value && !isAlarm.value)
+  /**
+   * 動かして安全な状態(ジョブが走っておらず、キューのジョブの合間(リセット待ち・原点復帰)でもなく、
+   * アラームでもない)。キューの合間の手動操作はサーバが拒否する。
+   */
+  const idle = computed(() => machineReady.value && !jobActive.value && !queueActive.value && !isAlarm.value)
 
   return {
     // 生の状態(表示用)
@@ -57,16 +60,18 @@ export function usePendantGate() {
     canSetOrigin: idle,
     canGotoOrigin: idle,
     canHome: idle,
-    canUnlock: computed(() => machineReady.value && isAlarm.value),
+    canUnlock: computed(() => machineReady.value && isAlarm.value && !queueActive.value),
     canStart: computed(
       () => machineReady.value && jobLoaded.value && !jobActive.value && !isAlarm.value && !queueActive.value,
     ),
     canResume: computed(() => machineReady.value && paused.value),
     canPause: computed(() => machineReady.value && jobActive.value && !paused.value),
-    canStop: computed(() => machineReady.value && jobActive.value),
+    // キューのリセット待ち・原点復帰の間(job.running は false)も止められるようにする。サーバの cancel が
+    // キューも止める。一時停止はジョブの中だけ(合間に Feed Hold すると再開の手段が無い)。
+    canStop: computed(() => machineReady.value && (jobActive.value || queueActive.value)),
     canSoftReset: machineReady,
     /** GRBL の設定値の読み込み($$)。機械は動かさないが送信を伴い、ジョブ中はサーバが拒否する。アラーム中も読める。 */
-    canReadSettings: computed(() => machineReady.value && !jobActive.value),
+    canReadSettings: computed(() => machineReady.value && !jobActive.value && !queueActive.value),
     /**
      * ファイルの読み込み(登録)。機械は動かないためシリアル接続は不要だが、実行中・一時停止中は
      * サーバが拒否する(再開先が変わるため / §14.7)ので無効にする。デスクトップのような

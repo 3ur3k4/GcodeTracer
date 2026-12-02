@@ -126,7 +126,8 @@ export function createApp(deps: AppDeps): App {
   function rejectIfJobRunning(what: string): boolean {
     // キューのリセット待ち・原点復帰の間も、ジョブの合間として同じく拒否する(次のジョブの座標系を壊さないため)。
     if (!state.getState().job.running && !jobQueue.isActive()) return false
-    state.appendConsoleLine('info', `ジョブ実行中は${what}できません(停止してから操作してください)`)
+    const who = state.getState().job.running ? 'ジョブ実行中' : 'キューの実行中'
+    state.appendConsoleLine('info', `${who}は${what}できません(停止してから操作してください)`)
     return true
   }
 
@@ -155,6 +156,11 @@ export function createApp(deps: AppDeps): App {
     startJob(fileName, lines) {
       if (!scheduler || !jobRunner) return 'シリアルが接続されていません'
       if (state.getState().job.running) return '別のジョブが実行中です'
+      // 手で読み込んであったファイルを黙って差し替えない(後で「開始」を押したときに取り違えないため)。
+      const previous = state.getState().job.fileName
+      if (!loadedJob.isEmpty() && previous && previous !== fileName) {
+        state.appendConsoleLine('info', `読み込み済みの ${previous} をキューの ${fileName} に差し替えました`)
+      }
       loadedJob.load(fileName, lines)
       publishLoadedJob()
       jobRunner.start(loadedJob.getLines(), 0)
@@ -252,6 +258,10 @@ export function createApp(deps: AppDeps): App {
           log.recordRx(event)
           state.applyGrblEvent(event)
           if (event.type === 'welcome') {
+            // 利用者のソフトリセット・停止は先にキューを止めているので、ここで動いているキューが受けるのは
+            // 予期しない再起動(リセットボタン・電源・USB の DTR)。送信済みの行の ok は来ず、原点復帰の
+            // 完了も判定できなくなるため、キューを止めて人の対処を待つ。
+            jobQueue.abort('GRBL が再起動しました')
             // 取得中に GRBL が起動し直した(ソフトリセットなしの再起動・ブートローダ中に送った $$ が失われた)
             // ときは、その $$ の ok はもう来ない。読み込み中のまま固まらないよう打ち切って取り直す。
             const fetchLost = state.getState().grblSettings.loading
@@ -263,7 +273,7 @@ export function createApp(deps: AppDeps): App {
           }
           if (event.type === 'status') {
             connScheduler.notifyStatusReceived()
-            jobQueue.onStatus(event.machineState)
+            jobQueue.onStatus(event.machineState, state.getState().grbl.wpos)
           } else if (event.type === 'alarm') jobQueue.abort('アラームが発生しました')
           if (event.type === 'ok') connScheduler.onAck({ ok: true })
           else if (event.type === 'error') {

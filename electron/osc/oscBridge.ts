@@ -46,6 +46,8 @@ export class OscBridge {
     if (!this.appliedSettings?.enabled || !this.portReady || !this.port) return false
     try {
       this.port.send({ address: OSC_ADDRESS_RESET, args: [] }, this.appliedSettings.ip, this.appliedSettings.port)
+      // 受け手は描画を消すので、今の位置が前回と同じでも次の変化で送り直す(描き始めの点を欠かさない)。
+      this.lastSentKey = ''
       return true
     } catch (err) {
       this.onError(err)

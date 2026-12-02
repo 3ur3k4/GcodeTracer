@@ -12,6 +12,8 @@ import { createMemorySettingsStore } from '../settings/settingsStore'
 import { DiagnosticLog, createMemorySink } from '../log/diagnosticLog'
 
 const DELAY = 1000
+const ORIGIN = { x: 0, y: 0, z: 0 }
+const AWAY = { x: 12.5, y: 3, z: 0 }
 
 function setupUnit(overrides: Partial<JobQueueDeps> = {}) {
   const state = new GrblState()
@@ -38,7 +40,7 @@ function setupUnit(overrides: Partial<JobQueueDeps> = {}) {
   const finishJob = () => {
     queue.onJobComplete()
     originDone?.(true)
-    queue.onStatus('Idle')
+    queue.onStatus('Idle', ORIGIN)
   }
   return { state, deps, queue, started, phase, statuses, finishJob, originDone: () => originDone }
 }
@@ -86,12 +88,12 @@ describe('JobQueue(単体)', () => {
     expect(phase()).toBe('returning')
 
     // ok の前の Idle(まだ動き出していない時の報告)では終わらせない
-    queue.onStatus('Idle')
+    queue.onStatus('Idle', AWAY)
     expect(phase()).toBe('returning')
     originDone()?.(true)
-    queue.onStatus('Run')
+    queue.onStatus('Run', AWAY)
     expect(phase()).toBe('returning')
-    queue.onStatus('Idle')
+    queue.onStatus('Idle', AWAY)
     expect(phase()).toBe('awaiting-confirm')
     expect(statuses()).toEqual(['done', 'pending'])
 
@@ -104,7 +106,7 @@ describe('JobQueue(単体)', () => {
     expect(started).toEqual(['a.gcode', 'b.gcode'])
     queue.onJobComplete()
     originDone()?.(true)
-    queue.onStatus('Idle')
+    queue.onStatus('Idle', ORIGIN)
     expect(phase()).toBe('finished')
     expect(statuses()).toEqual(['done', 'done'])
   })
@@ -136,7 +138,7 @@ describe('JobQueue(単体)', () => {
     a.queue.confirm()
     vi.advanceTimersByTime(DELAY)
     a.queue.onJobComplete()
-    a.queue.onStatus('Alarm')
+    a.queue.onStatus('Alarm', AWAY)
     expect(a.phase()).toBe('stopped')
 
     const b = setupUnit()
@@ -174,6 +176,57 @@ describe('JobQueue(単体)', () => {
     vi.advanceTimersByTime(DELAY)
     expect(started).toEqual(['a.gcode'])
     expect(state.getState().console.lines.some((l) => l.text.includes('リセットの合図を送れませんでした'))).toBe(true)
+  })
+
+  it('原点復帰の ok の直後、動き出す前の Idle(原点から離れている)では終わらせない', () => {
+    const { queue, phase, originDone } = setupUnit()
+    queue.add('a.gcode', ['G0 X1'])
+    queue.add('b.gcode', ['G0 X2'])
+    queue.confirm()
+    vi.advanceTimersByTime(DELAY)
+    queue.onJobComplete()
+    originDone()?.(true)
+
+    queue.onStatus('Idle', AWAY)
+    expect(phase()).toBe('returning')
+    // 動かずに済んだ(すでに原点にいた)場合は、原点での Idle で終える
+    queue.onStatus('Idle', ORIGIN)
+    expect(phase()).toBe('awaiting-confirm')
+  })
+
+  it('原点復帰の途中で止まったら、ジョブは完了のまま。確認では原点復帰だけをやり直す', () => {
+    const { queue, deps, started, phase, statuses, originDone } = setupUnit()
+    queue.add('a.gcode', ['G0 X1'])
+    queue.add('b.gcode', ['G0 X2'])
+    queue.confirm()
+    vi.advanceTimersByTime(DELAY)
+    queue.onJobComplete()
+    queue.abort('停止しました')
+    expect(phase()).toBe('stopped')
+    expect(statuses()).toEqual(['done', 'pending'])
+
+    queue.confirm()
+    expect(phase()).toBe('returning')
+    expect(deps.returnToOrigin).toHaveBeenCalledTimes(2)
+    vi.advanceTimersByTime(DELAY * 2)
+    expect(started).toEqual(['a.gcode'])
+
+    originDone()?.(true)
+    queue.onStatus('Idle', ORIGIN)
+    expect(phase()).toBe('awaiting-confirm')
+    expect(statuses()).toEqual(['done', 'pending'])
+  })
+
+  it('上限は未完了の本数で数え、完了したものは数えない', () => {
+    const { queue, state, finishJob } = setupUnit()
+    queue.add('a.gcode', ['G0 X1'])
+    queue.confirm()
+    vi.advanceTimersByTime(DELAY)
+    finishJob()
+    for (let i = 0; i < 100; i++) queue.add(`f${i}.gcode`, ['G0 X1'])
+    expect(state.getState().queue.items).toHaveLength(101)
+    queue.add('over.gcode', ['G0 X1'])
+    expect(state.getState().queue.items).toHaveLength(101)
   })
 
   it('自分が始めていないジョブの完了・停止には反応しない', () => {
@@ -271,6 +324,34 @@ describe('JobQueue(composition root 経由)', () => {
     expect(state().getState().queue.phase).toBe('finished')
     expect(state().getState().job.fileName).toBe('b.gcode')
 
+    await app.dispose()
+  })
+
+  it('GRBL が予期せず再起動したら(ソフトリセットなしの起動メッセージ)、キューを止める', async () => {
+    const { app, transport, handlers, state } = setupApp()
+    await handlers().connect('/dev/mock-grbl', 115200)
+    handlers().queueAdd('a.gcode', ['G0 X1'])
+    handlers().queueConfirm()
+    expect(state().getState().queue.phase).toBe('resetting')
+
+    transport.emit("Grbl 1.1h ['$' for help]\r\n")
+    expect(state().getState().queue.phase).toBe('stopped')
+    await run(DELAY * 2)
+    expect(transport.writes).not.toContain('G0 X1\n')
+    await app.dispose()
+  })
+
+  it('キューが手で読み込んだ別のファイルを差し替えたら、コンソールに残す', async () => {
+    const { app, handlers, state } = setupApp()
+    await handlers().connect('/dev/mock-grbl', 115200)
+    handlers().loadFile('part.gcode', ['G0 X9'])
+    handlers().queueAdd('a.gcode', ['G0 X1'])
+    handlers().queueConfirm()
+    await run(DELAY + 1000)
+
+    expect(state().getState().console.lines.map((l) => l.text)).toContain(
+      '読み込み済みの part.gcode をキューの a.gcode に差し替えました',
+    )
     await app.dispose()
   })
 
