@@ -20,10 +20,11 @@ import PendantJobControls from '@/pendant/components/PendantJobControls.vue'
 import PendantJog from '@/pendant/components/PendantJog.vue'
 import PendantSheet from '@/pendant/components/PendantSheet.vue'
 import DiagnosticsPanel from '@/components/DiagnosticsPanel.vue'
+import GrblSettingsTable from '@/components/GrblSettingsTable.vue'
 import { useDiagnostics } from '@/composables/useDiagnostics'
 import { FolderOpen, ListOrdered, Spline, WifiOff } from '@lucide/vue'
 
-type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step'
+type SheetKind = 'menu' | 'start' | 'setOrigin' | 'gotoOrigin' | 'step' | 'grblSettings'
 
 const store = useAppStore()
 const ipc = useIpc()
@@ -220,6 +221,7 @@ function runFromMenu(action: () => void): void {
         >
           ソフトリセット (Ctrl-X)
         </button>
+        <button class="btn large strong sheetButton" @click="sheet = 'grblSettings'">GRBL 設定値 ($$)</button>
         <details class="diagnosticsBlock" :open="diagnosticsExpanded">
           <summary class="diagnosticsSummary">
             診断ログ
@@ -229,6 +231,12 @@ function runFromMenu(action: () => void): void {
         </details>
         <!-- スマホでもフル UI を見たい場合の逃げ道(自動リダイレクトを抑止する / §1.1) -->
         <a class="sheetLink" href="/?desktop=1">PC 用 UI を開く</a>
+      </div>
+    </PendantSheet>
+
+    <PendantSheet :open="sheet === 'grblSettings'" title="GRBL 設定値" @close="closeSheet">
+      <div class="grblSettingsSheet">
+        <GrblSettingsTable :can-refresh="gate.canReadSettings.value" />
       </div>
     </PendantSheet>
 
@@ -465,6 +473,9 @@ function runFromMenu(action: () => void): void {
   font-size: 15px;
   color: var(--tp);
   overflow-wrap: anywhere;
+}
+.grblSettingsSheet {
+  height: 70dvh;
 }
 .sheetMeta {
   font-size: 13px;

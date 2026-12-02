@@ -12,6 +12,7 @@
  *
  * 補助
  *   .btn.strong       ふだんから文字・アイコンを濃くする(ツールバーの主要操作)
+ *   .btn.floating     ふだんから背景 --surface を敷く(ビジュアライザなどキャンバスの上に重ねるボタン)
  *   .btn.selected     選択中・開いている状態
  *   .btn.large        高さ 32px 以上のボタン(角の丸みを --radius-md にする)
  *
@@ -41,6 +42,10 @@
 }
 .btn.strong {
   color: var(--tp);
+}
+/* ホバー・選択中の背景はこの後の規則で上書きされる */
+.btn.floating {
+  background-color: var(--surface);
 }
 
 /* ホバー・押した瞬間・選択中(枠あり / 枠なし共通) */

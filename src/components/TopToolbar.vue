@@ -4,13 +4,13 @@ import { useAppStore } from '@/stores/appStore'
 import { useGcodeFileStore } from '@/stores/gcodeFileStore'
 import { useIpc } from '@/composables/useIpc'
 import { useControl } from '@/composables/useControl'
-import { FileCode2, FolderOpen, Home, Lock, LockOpen, Pause, Play, Settings, Square, TriangleAlert, X } from '@lucide/vue'
+import { FileCode2, FolderOpen, Home, Lock, LockOpen, Pause, Play, Settings, SlidersHorizontal, Square, TriangleAlert, X } from '@lucide/vue'
 import AppTooltip from '@/components/AppTooltip.vue'
 import ControlChip from '@/components/ControlChip.vue'
 import { useDiagnostics } from '@/composables/useDiagnostics'
 
-defineProps<{ gcodeTextPanelOpen: boolean; settingsOpen: boolean }>()
-defineEmits<{ 'toggle-settings': []; 'toggle-gcode-panel': [] }>()
+defineProps<{ gcodeTextPanelOpen: boolean; grblSettingsPanelOpen: boolean; settingsOpen: boolean }>()
+defineEmits<{ 'toggle-settings': []; 'toggle-gcode-panel': []; 'toggle-grbl-settings-panel': [] }>()
 
 const isFullscreen = ref(false)
 let disposeFullscreen: (() => void) | null = null
@@ -192,6 +192,19 @@ function stop(): void {
     <AppTooltip text="ソフトリセット" sub="Ctrl-X">
       <button class="btn large danger iconButton" aria-label="ソフトリセット (Ctrl-X)" :disabled="!canOperate" @click="ipc.softReset()">
         <TriangleAlert :size="17" :stroke-width="1.75" />
+      </button>
+    </AppTooltip>
+
+    <div class="separator" />
+
+    <AppTooltip text="GRBL 設定値" sub="$$">
+      <button
+        class="btn large strong iconButton"
+        :class="{ selected: grblSettingsPanelOpen }"
+        aria-label="GRBL 設定値パネル"
+        @click="$emit('toggle-grbl-settings-panel')"
+      >
+        <SlidersHorizontal :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
 

@@ -3,7 +3,8 @@
  * main.tsから分離することで、テスト時はcreateTransportにMockTransportを注入できるようにする(8.3節)。
  */
 import { GrblState } from './grbl/state'
-import { GrblParser } from './grbl/parser'
+import { GrblParser, parseSettingAssignment } from './grbl/parser'
+import { sanitizeGcodeLine } from './grbl/sanitize'
 import { GrblScheduler, type AckResult } from './grbl/scheduler'
 import { JobRunner } from './job/jobRunner'
 import { LoadedJob } from './job/loadedJob'
@@ -73,10 +74,31 @@ export function createApp(deps: AppDeps): App {
    * 送信行をコンソールへ記録してキューに積む。ok/error は scheduler の FIFO が「この行自身」の
    * 完了として返すので、それを tx 行の ack に反映する(表示側で ok を推測させない)。
    */
-  function enqueueLogged(command: string): void {
+  function enqueueLogged(command: string, onResult?: (result: AckResult) => void): void {
     if (!scheduler) return
     const id = state.appendConsoleLine('tx', command, false, 'pending')
-    scheduler.enqueue(command, (result) => state.resolveConsoleAck(id, result))
+    scheduler.enqueue(command, (result) => {
+      state.resolveConsoleAck(id, result)
+      onResult?.(result)
+    })
+  }
+
+  /**
+   * GRBL の設定値を `$$` で読む(表示用)。応答の `$N=値` 行は state が溜め、ok で一覧を確定する。
+   * echo: 応答行をコンソールにも出すか。利用者がコンソールで `$$` を打ったときだけ出し、
+   * ボタンや接続直後の取得では 30 行余りでコンソールを埋めないよう、件数の案内 1 行に留める。
+   */
+  function fetchGrblSettings(echo: boolean): void {
+    if (!scheduler) return
+    if (state.getState().grblSettings.loading) {
+      state.appendConsoleLine('info', 'GRBL の設定値を読み込み中です')
+      return
+    }
+    state.beginGrblSettingsFetch(echo)
+    enqueueLogged('$$', (result) => {
+      const count = state.finishGrblSettingsFetch(result)
+      if (result.ok && !echo) state.appendConsoleLine('info', `GRBL の設定値を ${count} 項目読み込みました`)
+    })
   }
 
   /** コンソールに出さない補助行(例: ジョグ後の G90)。成功は黙って流し、失敗だけは理由を残す。 */
@@ -106,6 +128,7 @@ export function createApp(deps: AppDeps): App {
     if (!scheduler) return
     scheduler.softReset()
     state.abandonPendingAcks()
+    state.abortGrblSettingsFetch()
   }
 
   /** ワーク原点(X0 Y0 Z0)への早送り。手動の「原点へ戻る」とジョブ完走時の自動復帰で共有する。 */
@@ -124,6 +147,7 @@ export function createApp(deps: AppDeps): App {
     scheduler?.stopPolling()
     state.cancelStatusEcho()
     state.abandonPendingAcks()
+    state.clearGrblSettings()
     // 接続が失われた時点でジョブは継続不能。running を残すと以後 load-file が永久に拒否されるため、
     // ここで確実に停止状態へ落とす(ロード済みの lines 自体は保持したまま)。
     if (jobRunner?.isRunning()) jobRunner.cancel()
@@ -171,6 +195,9 @@ export function createApp(deps: AppDeps): App {
       parser = connParser
       scheduler = connScheduler
       jobRunner = new JobRunner(connScheduler, state, onJobComplete)
+      // 設定値の自動取得は接続ごとに 1 回だけ。ポートを開いた直後は Arduino が再起動中で送った行が
+      // 失われうるため、GRBL の起動メッセージ(welcome)を待ってから送る。
+      let settingsRequested = false
 
       t.onData((chunk) => {
         // 切断後に遅れて届いたデータは捨てる(この接続のパーサが現役でなければ何もしない)。
@@ -178,6 +205,16 @@ export function createApp(deps: AppDeps): App {
         for (const event of connParser.feed(chunk)) {
           log.recordRx(event)
           state.applyGrblEvent(event)
+          if (event.type === 'welcome') {
+            // 取得中に GRBL が起動し直した(ソフトリセットなしの再起動・ブートローダ中に送った $$ が失われた)
+            // ときは、その $$ の ok はもう来ない。読み込み中のまま固まらないよう打ち切って取り直す。
+            const fetchLost = state.getState().grblSettings.loading
+            if (fetchLost) state.abortGrblSettingsFetch()
+            if ((fetchLost || !settingsRequested) && !state.getState().job.running) {
+              settingsRequested = true
+              fetchGrblSettings(false)
+            }
+          }
           if (event.type === 'status') connScheduler.notifyStatusReceived()
           else if (event.type === 'ok') connScheduler.onAck({ ok: true })
           else if (event.type === 'error') {
@@ -238,7 +275,22 @@ export function createApp(deps: AppDeps): App {
           return
       }
       if (rejectIfJobRunning('コマンドを送信')) return
-      enqueueLogged(trimmed)
+      if (trimmed === '$$') {
+        fetchGrblSettings(true)
+        return
+      }
+      // 設定の書き込み(`$N=値`)は、ok が返ったらその値を設定値の一覧に反映する。
+      // 判定は実際に送る行(コメント・非ASCIIを除いた後)で行う。`$130=480;メモ` は `$130=480` として送られる。
+      const assignment = parseSettingAssignment(sanitizeGcodeLine(trimmed))
+      enqueueLogged(trimmed, (result) => {
+        if (result.ok && assignment) state.applyGrblSettingWrite(assignment.id, assignment.value)
+      })
+    },
+
+    refreshGrblSettings() {
+      if (!scheduler) return
+      if (rejectIfJobRunning('GRBL の設定値を読み込み')) return
+      fetchGrblSettings(false)
     },
 
     jog(x, y, z, stepSize) {
