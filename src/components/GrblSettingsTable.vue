@@ -83,7 +83,7 @@ const statusText = computed(() => {
         読み込みに失敗(error:{{ store.grblSettings.lastErrorCode }})
       </span>
       <button
-        class="refresh"
+        class="btn large strong refresh"
         :class="{ spinning: store.grblSettings.loading }"
         :disabled="!props.canRefresh || store.grblSettings.loading"
         title="$$ を送って読み直す"
@@ -158,18 +158,8 @@ const statusText = computed(() => {
   gap: var(--space-1);
   min-height: 32px;
   padding: 0 var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background-color: var(--surface2);
-  color: var(--tp);
   font-family: var(--font-mono);
   font-size: 12px;
-}
-.refresh:disabled {
-  opacity: 0.45;
-}
-.refresh:not(:disabled):hover {
-  border-color: var(--ts);
 }
 @keyframes spin {
   from { transform: rotate(0deg); }

@@ -41,17 +41,18 @@ function zeroAll(): void {
     </div>
 
     <div class="zeroRow">
-      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('X')">X=0</button>
-      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Y')">Y=0</button>
-      <button class="zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Z')">Z=0</button>
-      <button class="zeroButton" :disabled="zeroDisabled" @click="zeroAll">All</button>
+      <button class="btn zeroButton" :disabled="zeroDisabled" @click="ipc.zero('X')">X=0</button>
+      <button class="btn zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Y')">Y=0</button>
+      <button class="btn zeroButton" :disabled="zeroDisabled" @click="ipc.zero('Z')">Z=0</button>
+      <button class="btn zeroButton" :disabled="zeroDisabled" @click="zeroAll">All</button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .section {
-  padding: 8px 10px 6px;
+  /* 下の余白は境界線を挟んだジョグ側の上の余白、左右の余白と同じ 10px にそろえる */
+  padding: 8px 10px 10px;
   border-bottom: 1px solid var(--border);
 }
 .grid {
@@ -86,20 +87,7 @@ function zeroAll(): void {
 .zeroButton {
   flex: 1;
   height: 26px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
-  background-color: transparent;
   font-family: var(--font-mono);
   font-size: 11px;
-  color: var(--ts);
-}
-.zeroButton:hover:not(:disabled) {
-  background-color: var(--surface2);
-  color: var(--tp);
-  border-color: var(--ts);
-}
-.zeroButton:disabled {
-  opacity: 0.3;
-  pointer-events: none;
 }
 </style>

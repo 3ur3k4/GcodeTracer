@@ -1,0 +1,123 @@
+/*
+ * 共通のボタンの見た目(状態ごとの色・枠・反応・角の丸み)。
+ * 大きさ・余白・文字サイズなどの配置は各コンポーネントの scoped style 側で決め、
+ * 色・枠・ホバー・選択中・押せない状態・角の丸みはここだけで決める(コンポーネント側で上書きしない)。
+ *
+ * 種類
+ *   .btn              枠あり。大半のボタン
+ *   .btn.ghost        枠なし。閉じる・更新・送信など隅に置く補助的なアイコン
+ *   .btn.primary      緑で塗りつぶし。実行・接続・適用など「進める」操作
+ *   .btn.danger       赤で塗りつぶし。ソフトリセット・切断など止める/壊す操作
+ *   .btn.warning      橙の枠と文字。注意が要る状態の操作(Alarm 中のアンロック)
+ *
+ * 補助
+ *   .btn.strong       ふだんから文字・アイコンを濃くする(ツールバーの主要操作)
+ *   .btn.floating     ふだんから背景 --surface を敷く(ビジュアライザなどキャンバスの上に重ねるボタン)
+ *   .btn.selected     選択中・開いている状態
+ *   .btn.large        高さ 32px 以上のボタン(角の丸みを --radius-md にする)
+ *
+ * 角の丸みのルール
+ *   高さ 32px 未満 → --radius-sm(既定)
+ *   高さ 32px 以上 → --radius-md(.large を付ける)
+ *   他の部品を包む枠(ポップアップ等)→ 中の丸み + 余白 + 枠線の太さ(各コンポーネントで計算)
+ *   大きさに比例させないのは、半端な値が増えて隣り合う部品の丸みがずれるため。
+ *
+ * タッチ端末(ペンダント)
+ *   ホバーの見た目はマウスなどホバーできる端末だけに出す(タッチではタップ後に残ってしまうため)。
+ *   押した瞬間の反応(:active)はホバーと同じ見た目にして、タッチでも押したことがわかるようにする。
+ */
+.btn {
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background-color: transparent;
+  color: var(--ts);
+  transition:
+    background-color 0.1s,
+    border-color 0.1s,
+    color 0.1s,
+    filter 0.1s;
+}
+.btn.large {
+  border-radius: var(--radius-md);
+}
+.btn.strong {
+  color: var(--tp);
+}
+/* ホバー・選択中の背景はこの後の規則で上書きされる */
+.btn.floating {
+  background-color: var(--surface);
+}
+
+/* ホバー・押した瞬間・選択中(枠あり / 枠なし共通) */
+@media (hover: hover) {
+  .btn:hover {
+    background-color: var(--surface2);
+    border-color: var(--ts);
+    color: var(--tp);
+  }
+}
+.btn:focus-visible,
+.btn:active {
+  background-color: var(--surface2);
+  border-color: var(--ts);
+  color: var(--tp);
+}
+.btn.selected {
+  background-color: var(--surface2);
+  border-color: var(--tp);
+  color: var(--tp);
+}
+
+/* 枠なし: 枠は常に透明のまま、背景と文字色だけで反応する */
+.btn.ghost,
+.btn.ghost:hover,
+.btn.ghost:focus-visible,
+.btn.ghost:active,
+.btn.ghost.selected {
+  border-color: transparent;
+}
+
+/* 塗りつぶし: ホバーは少し明るくするだけ */
+.btn.primary,
+.btn.primary:hover,
+.btn.primary:focus-visible,
+.btn.primary:active {
+  background-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--surface);
+}
+.btn.danger,
+.btn.danger:hover,
+.btn.danger:focus-visible,
+.btn.danger:active {
+  background-color: var(--danger);
+  border-color: var(--danger);
+  color: var(--surface);
+}
+@media (hover: hover) {
+  .btn.primary:hover,
+  .btn.danger:hover {
+    filter: brightness(1.12);
+  }
+}
+.btn.primary:active,
+.btn.danger:active {
+  filter: brightness(1.12);
+}
+
+/* 注意: 枠と文字を橙にする。ホバー・押した瞬間は背景だけ付ける */
+.btn.warning,
+.btn.warning:hover,
+.btn.warning:focus-visible,
+.btn.warning:active {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+
+button.btn:active {
+  transform: scale(0.96);
+}
+.btn:disabled {
+  opacity: var(--disabled-opacity);
+  pointer-events: none;
+}

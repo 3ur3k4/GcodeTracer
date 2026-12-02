@@ -26,6 +26,9 @@
   --radius-md: 8px;
   --radius-lg: 12px;
 
+  /* 押せない状態のボタン等の不透明度 */
+  --disabled-opacity: 0.3;
+
   --state-idle: var(--ts);
   --state-run: var(--accent);
   --state-hold: var(--warning);

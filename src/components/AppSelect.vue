@@ -46,8 +46,22 @@ function onDocClick(event: MouseEvent): void {
   }
 }
 
-onMounted(() => document.addEventListener('mousedown', onDocClick))
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocClick))
+// ドロップダウンは position: fixed で開いた時点の座標に置くため、
+// 親(SettingsDrawer など)がスクロールするとトリガーからずれる。スクロールされたら閉じる。
+function onAnyScroll(event: Event): void {
+  if (!open.value) return
+  if (dropdownRef.value?.contains(event.target as Node)) return
+  open.value = false
+}
+
+onMounted(() => {
+  document.addEventListener('mousedown', onDocClick)
+  document.addEventListener('scroll', onAnyScroll, true)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocClick)
+  document.removeEventListener('scroll', onAnyScroll, true)
+})
 </script>
 
 <template>

@@ -284,16 +284,16 @@ onBeforeUnmount(() => {
       <span class="overlayValue">{{ zoomPercent }}%</span>
     </div>
     <div class="viewControls">
-      <button class="viewButton iconOnly" title="ズームを100%にリセット" @click="zoomToActual">
+      <button class="btn floating viewButton iconOnly" title="ズームを100%にリセット" @click="zoomToActual">
         <SquareEqual :size="15" :stroke-width="1.75" />
       </button>
-      <button class="viewButton iconOnly" title="ファイルの描画範囲にフィット (ダブルクリックでも可)" @click="fitToView">
+      <button class="btn floating viewButton iconOnly" title="ファイルの描画範囲にフィット (ダブルクリックでも可)" @click="fitToView">
         <Group :size="15" :stroke-width="1.75" />
       </button>
       <button
         v-if="gcodeFile.lines.length > 0"
-        class="viewButton iconOnly"
-        :class="{ active: gcodeFile.previewActive }"
+        class="btn floating viewButton iconOnly"
+        :class="{ selected: gcodeFile.previewActive }"
         title="軌跡プレビュー (もう一度押すと解除)"
         @click="gcodeFile.togglePreview"
       >
@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="gcodeFile.previewActive && gcodeFile.lines.length > 0" class="previewBar">
       <button
-        class="previewStep"
+        class="btn previewStep"
         title="一コマンド戻る"
         :disabled="gcodeFile.previewLine === 0"
         @click="gcodeFile.stepPrev"
@@ -327,7 +327,7 @@ onBeforeUnmount(() => {
         class="previewSlider"
       />
       <button
-        class="previewStep"
+        class="btn previewStep"
         title="一コマンド進める"
         :disabled="gcodeFile.previewLine >= gcodeFile.lines.length"
         @click="gcodeFile.stepNext"
@@ -396,18 +396,8 @@ canvas {
   gap: 4px;
   height: 28px;
   padding: 0 8px;
-  background-color: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 5px;
-  color: var(--ts);
   font-size: 11px;
   font-family: var(--font-mono);
-  opacity: 0.88;
-}
-.viewButton:hover {
-  background-color: var(--surface2);
-  color: var(--tp);
-  opacity: 1;
 }
 .viewButton.iconOnly {
   width: 28px;
@@ -420,13 +410,10 @@ canvas {
   gap: 4px;
   height: 28px;
   padding: 0 8px;
+  /* 並びのボタン(.btn.floating)と同じ枠・背景・角の丸みにそろえる */
   background-color: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 5px;
-  opacity: 0.88;
-}
-.paperControl:hover {
-  opacity: 1;
+  border-radius: var(--radius-sm);
 }
 .paperControl :deep(.trigger) {
   height: 22px;
@@ -447,7 +434,7 @@ canvas {
   width: 44px;
   height: 24px;
   border: 1px solid var(--border);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   background-color: var(--surface2);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -463,12 +450,6 @@ canvas {
 .customSizeUnit {
   font-size: 11px;
   color: var(--ts);
-}
-.viewButton.active {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
-  opacity: 1;
 }
 .previewBar {
   position: absolute;
@@ -489,19 +470,7 @@ canvas {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background-color: var(--surface2);
-  color: var(--ts);
   flex: none;
-}
-.previewStep:hover:not(:disabled) {
-  color: var(--tp);
-  background-color: var(--surface);
-}
-.previewStep:disabled {
-  opacity: 0.3;
-  cursor: default;
 }
 .previewSlider {
   flex: 1;

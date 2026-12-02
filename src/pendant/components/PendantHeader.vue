@@ -33,7 +33,7 @@ function fmt(n: number): string {
   <header class="header">
     <div class="topRow">
       <button
-        class="menuButton"
+        class="btn large ghost strong menuButton"
         :aria-label="diagnostics.hasUnseen.value ? 'メニュー(診断ログに未確認の異常があります)' : 'メニュー'"
         @click="emit('open-menu')"
       >
@@ -43,12 +43,12 @@ function fmt(n: number): string {
       <span class="state" :class="store.grbl.machineState.toLowerCase()">{{ store.grbl.machineState }}</span>
       <span class="fileName">{{ store.job.fileName ?? 'ファイル未登録' }}</span>
 
-      <button v-if="gate.canRelease.value" class="controlChip held" @click="gate.release()">
-        制御中 · 解放
+      <button v-if="gate.canRelease.value" class="btn large strong controlChip" @click="gate.release()">
+        <span class="heldDot" />制御中 · 解放
       </button>
       <button
         v-else-if="gate.canAcquire.value"
-        class="controlChip take"
+        class="btn large primary controlChip"
         @click="gate.acquire()"
       >
         制御権を取得
@@ -98,10 +98,7 @@ function fmt(n: number): string {
   align-items: center;
   justify-content: center;
   margin-left: -10px;
-  border: none;
-  border-radius: var(--radius-md);
-  background-color: transparent;
-  color: var(--tp);
+  touch-action: manipulation;
 }
 .unseenDot {
   position: absolute;
@@ -138,23 +135,25 @@ function fmt(n: number): string {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
   min-height: 36px;
   padding: 0 var(--space-3);
+  font-size: 12px;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+/* 閲覧のみの表示(ボタンではない)。ボタンと同じ形の枠だけ持たせる */
+.controlChip.busy {
   border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background-color: transparent;
-  font-size: 12px;
   color: var(--ts);
-  white-space: nowrap;
 }
-.controlChip.held {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.controlChip.take {
-  border-color: var(--accent);
+/* 制御中の印。デスクトップの制御権チップと同じく緑の点で示す */
+.heldDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background-color: var(--accent);
-  color: var(--surface);
 }
 .coords {
   display: flex;

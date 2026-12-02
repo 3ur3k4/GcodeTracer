@@ -20,12 +20,12 @@ const control = useControl()
     <template v-else-if="control.iAmController.value">
       <span class="dot active" />
       <span class="label">制御中</span>
-      <button class="chipButton" @click="control.release()">解放</button>
+      <button class="btn chipButton" @click="control.release()">解放</button>
     </template>
     <template v-else-if="control.controlAvailable.value">
       <span class="dot" />
       <span class="label muted">閲覧のみ</span>
-      <button class="chipButton primary" @click="control.acquire()">制御権を取得</button>
+      <button class="btn primary chipButton" @click="control.acquire()">制御権を取得</button>
     </template>
     <template v-else>
       <span class="dot busy" />
@@ -68,19 +68,6 @@ const control = useControl()
 .chipButton {
   font-size: 12px;
   padding: 3px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background-color: transparent;
-  color: var(--tp);
-  cursor: pointer;
   white-space: nowrap;
-}
-.chipButton:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.chipButton.primary {
-  border-color: var(--accent);
-  color: var(--accent);
 }
 </style>

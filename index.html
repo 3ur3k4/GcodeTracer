@@ -6,6 +6,11 @@
     <!-- viewport-fit=cover: ペンダント(/pendant)で env(safe-area-inset-*) を有効にするため。
          デスクトップ表示への影響はない。 -->
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!-- build/icon.icns から生成(余白を切り落として小サイズでも見やすくしている)。
+         apple-touch-icon はペンダントを iOS のホーム画面に追加したとき用。
+         ?v= はブラウザのファビコンキャッシュ対策。アイコンを差し替えたら数字を上げる。 -->
+    <link rel="icon" href="/favicon.ico?v=1" sizes="16x16 32x32 48x48" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=1" />
     <title>Gcode Tracer</title>
   </head>
   <body>

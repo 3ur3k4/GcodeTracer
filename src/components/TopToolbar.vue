@@ -9,7 +9,7 @@ import AppTooltip from '@/components/AppTooltip.vue'
 import ControlChip from '@/components/ControlChip.vue'
 import { useDiagnostics } from '@/composables/useDiagnostics'
 
-defineProps<{ gcodeTextPanelOpen: boolean; grblSettingsPanelOpen: boolean }>()
+defineProps<{ gcodeTextPanelOpen: boolean; grblSettingsPanelOpen: boolean; settingsOpen: boolean }>()
 defineEmits<{ 'toggle-settings': []; 'toggle-gcode-panel': []; 'toggle-grbl-settings-panel': [] }>()
 
 const isFullscreen = ref(false)
@@ -122,14 +122,14 @@ function stop(): void {
     <span class="appName" :class="{ fullscreen: isFullscreen, remote: isRemote }">Gcode Tracer</span>
     <div class="separator" />
     <AppTooltip text="GCodeファイルを開く">
-      <button class="iconButton" aria-label="ファイルを開く" :disabled="!canOperate" @click="openFile">
+      <button class="btn large strong iconButton" aria-label="ファイルを開く" :disabled="!canOperate" @click="openFile">
         <FolderOpen :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <input ref="fileInput" class="hiddenInput" type="file" accept=".gcode,.nc,.ngc,.txt" @change="onFileChange" />
     <AppTooltip text="ファイルを破棄">
       <button
-        class="iconButton"
+        class="btn large strong iconButton"
         aria-label="ファイルを破棄"
         :disabled="store.job.loadedLines === 0 || store.job.running || !canOperate"
         @click="discardFile"
@@ -139,8 +139,8 @@ function stop(): void {
     </AppTooltip>
     <AppTooltip text="Gコードテキスト">
       <button
-        class="iconButton"
-        :class="{ activePanel: gcodeTextPanelOpen }"
+        class="btn large strong iconButton"
+        :class="{ selected: gcodeTextPanelOpen }"
         :disabled="gcodeFile.lines.length === 0"
         aria-label="Gコードテキストパネル"
         @click="$emit('toggle-gcode-panel')"
@@ -152,17 +152,17 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="実行 / 再開">
-      <button class="iconButton runButton" aria-label="実行" :disabled="!runActive || !canOperate" @click="runOrResume">
+      <button class="btn large primary iconButton" aria-label="実行" :disabled="!runActive || !canOperate" @click="runOrResume">
         <Play :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <AppTooltip text="一時停止" sub="! (Feed Hold)">
-      <button class="iconButton" aria-label="一時停止" :disabled="!pauseActive || !canOperate" @click="pause">
+      <button class="btn large strong iconButton" aria-label="一時停止" :disabled="!pauseActive || !canOperate" @click="pause">
         <Pause :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <AppTooltip text="停止 (キャンセル)">
-      <button class="iconButton" aria-label="停止" :disabled="!stopActive || !canOperate" @click="stop">
+      <button class="btn large strong iconButton" aria-label="停止" :disabled="!stopActive || !canOperate" @click="stop">
         <Square :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
@@ -170,14 +170,14 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="ホーミング" sub="$H">
-      <button class="iconButton" :disabled="!store.connection.connected || !canOperate" aria-label="ホーミング ($H)" @click="ipc.home()">
+      <button class="btn large strong iconButton" :disabled="!store.connection.connected || !canOperate" aria-label="ホーミング ($H)" @click="ipc.home()">
         <Home :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
     <AppTooltip :text="isLocked ? 'アンロック (Alarm状態を解除)' : 'ロック解除済み'" :sub="isLocked ? '$X' : undefined">
       <button
-        class="iconButton"
-        :class="{ warningButton: isLocked }"
+        class="btn large strong iconButton"
+        :class="{ warning: isLocked }"
         :disabled="!store.connection.connected || !canOperate"
         :aria-label="isLocked ? 'アンロック ($X)' : 'ロック解除済み'"
         @click="isLocked ? ipc.unlock() : undefined"
@@ -190,7 +190,7 @@ function stop(): void {
     <div class="separator" />
 
     <AppTooltip text="ソフトリセット" sub="Ctrl-X">
-      <button class="iconButton dangerButton" aria-label="ソフトリセット (Ctrl-X)" :disabled="!canOperate" @click="ipc.softReset()">
+      <button class="btn large danger iconButton" aria-label="ソフトリセット (Ctrl-X)" :disabled="!canOperate" @click="ipc.softReset()">
         <TriangleAlert :size="17" :stroke-width="1.75" />
       </button>
     </AppTooltip>
@@ -199,8 +199,8 @@ function stop(): void {
 
     <AppTooltip text="GRBL 設定値" sub="$$">
       <button
-        class="iconButton"
-        :class="{ activePanel: grblSettingsPanelOpen }"
+        class="btn large strong iconButton"
+        :class="{ selected: grblSettingsPanelOpen }"
         aria-label="GRBL 設定値パネル"
         @click="$emit('toggle-grbl-settings-panel')"
       >
@@ -214,7 +214,7 @@ function stop(): void {
 
     <span v-if="hasResumePoint && !store.job.running" class="resumeLabel">
       {{ gcodeFile.resumeFromLine }}行目から再開
-      <button class="resetButton" @click="gcodeFile.clearResumePoint()">✕</button>
+      <button class="btn ghost resetButton" aria-label="再開位置を解除" @click="gcodeFile.clearResumePoint()">✕</button>
     </span>
 
     <div v-if="store.job.running" class="progress">
@@ -226,7 +226,8 @@ function stop(): void {
 
     <AppTooltip :text="diagnostics.hasUnseen.value ? '設定(診断ログに未確認の異常があります)' : '設定'">
       <button
-        class="iconButton settingsButton"
+        class="btn large ghost strong iconButton settingsButton"
+        :class="{ selected: settingsOpen }"
         :aria-label="diagnostics.hasUnseen.value ? '設定(診断ログに未確認の異常があります)' : '設定'"
         @click="$emit('toggle-settings')"
       >
@@ -239,12 +240,17 @@ function stop(): void {
 
 <style scoped>
 .toolbar {
-  height: 46px;
+  /* ボタンの上下の余白・ボタン同士や区切り線との間隔・右端の余白をすべてこの値にそろえる */
+  --toolbar-margin: 5px;
+  /* 高さは 46px(macOS のウィンドウボタン位置 trafficLightPosition と合わせてある)のまま変えない。
+     ボタン + 上下の余白 + 下の境界線(1px) = 46px になるようボタンの大きさを決める。 */
+  --toolbar-button: 35px;
+  height: calc(var(--toolbar-button) + var(--toolbar-margin) * 2 + 1px);
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0 var(--space-2) 0 0;
+  gap: var(--toolbar-margin);
+  padding: 0 var(--toolbar-margin) 0 0;
   background-color: var(--surface);
   border-bottom: 1px solid var(--border);
   -webkit-app-region: drag;
@@ -269,32 +275,19 @@ function stop(): void {
 .appName.fullscreen,
 .appName.remote {
   padding: 0;
-  width: 221px;
+  /* 直後の区切り線が左パネルの右端(230px)と重なる幅: 230 - 区切り線(1px) - 間隔 */
+  width: calc(230px - 1px - var(--toolbar-margin));
   text-align: center;
 }
 .hiddenInput {
   display: none;
 }
 .iconButton {
-  width: 36px;
-  height: 36px;
+  width: var(--toolbar-button);
+  height: var(--toolbar-button);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
-  border: 1px solid var(--border);
-  background-color: transparent;
-  color: var(--tp);
-}
-.iconButton:hover:not(:disabled) {
-  background-color: var(--surface2);
-}
-.iconButton:active:not(:disabled) {
-  transform: scale(0.94);
-}
-.iconButton:disabled {
-  opacity: 0.3;
-  pointer-events: none;
 }
 .unseenDot {
   position: absolute;
@@ -306,31 +299,10 @@ function stop(): void {
   background-color: var(--danger);
   box-shadow: 0 0 0 2px var(--surface);
 }
-.runButton {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: var(--surface);
-}
-.runButton:hover:not(:disabled) {
-  background-color: var(--accent);
-  filter: brightness(1.12);
-}
-.dangerButton {
-  background-color: var(--danger);
-  border-color: var(--danger);
-  color: var(--surface);
-}
-.dangerButton:hover:not(:disabled) {
-  background-color: var(--danger);
-  filter: brightness(1.15);
-}
-.warningButton {
-  border-color: var(--warning);
-  color: var(--warning);
-}
 .separator {
   width: 1px;
-  height: 24px;
+  /* ボタンと同じ長さにして、上下端をボタンの上下端にそろえる */
+  height: var(--toolbar-button);
   background-color: var(--border);
   flex: none;
 }
@@ -346,15 +318,8 @@ function stop(): void {
   color: var(--warning);
 }
 .resetButton {
-  border: none;
-  background: none;
-  color: var(--ts);
   font-size: 10px;
-  padding: 0 2px;
-  cursor: pointer;
-}
-.resetButton:hover {
-  color: var(--tp);
+  padding: 0 4px;
 }
 .progress {
   display: flex;
@@ -378,14 +343,5 @@ function stop(): void {
 }
 .settingsButton {
   position: relative;
-  margin-left: var(--space-1);
-  border-color: transparent;
-  color: var(--ts);
-}
-.settingsButton:hover {
-  color: var(--tp);
-}
-.settingsButton.activePanel {
-  color: var(--accent);
 }
 </style>

@@ -34,11 +34,11 @@ const lastIncidentTime = computed(() => {
     <template v-if="diag.logPath.value">
       <span class="label">保存先{{ diag.isRemote.value ? '(サーバ上)' : '' }}</span>
       <code class="path">{{ diag.logPath.value }}</code>
-      <button v-if="!diag.isRemote.value" class="action" @click="diag.reveal()">
+      <button v-if="!diag.isRemote.value" class="btn action" @click="diag.reveal()">
         <FolderOpen :size="14" :stroke-width="1.75" />
         Finder で表示
       </button>
-      <button v-else class="action" :disabled="diag.downloading.value" @click="diag.download()">
+      <button v-else class="btn action" :disabled="diag.downloading.value" @click="diag.download()">
         <Download :size="14" :stroke-width="1.75" />
         {{ diag.downloading.value ? '取得中…' : 'ログをダウンロード' }}
       </button>
@@ -97,17 +97,7 @@ const lastIncidentTime = computed(() => {
   margin-top: var(--space-1);
   min-height: 30px;
   padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background-color: transparent;
-  color: var(--tp);
   font-size: 12px;
-}
-.action:hover:not(:disabled) {
-  background-color: var(--surface2);
-}
-.action:disabled {
-  opacity: 0.5;
 }
 .error {
   color: var(--danger);

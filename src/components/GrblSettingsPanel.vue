@@ -20,7 +20,7 @@ const canRefresh = computed(() => canOperate.value && store.connection.connected
   <div class="panel">
     <div class="header">
       <span class="title">GRBL SETTINGS · $$</span>
-      <button class="headerBtn" title="閉じる" @click="$emit('close')">
+      <button class="btn ghost headerBtn" title="閉じる" @click="$emit('close')">
         <X :size="17" :stroke-width="2" />
       </button>
     </div>
@@ -60,16 +60,10 @@ const canRefresh = computed(() => canOperate.value && store.connection.connected
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ts);
-}
-.headerBtn:hover {
-  color: var(--tp);
-  background-color: var(--surface2);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: none;
 }
 .body {
   flex: 1;

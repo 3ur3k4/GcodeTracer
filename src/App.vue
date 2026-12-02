@@ -94,6 +94,7 @@ onUnmounted(() => {
     <TopToolbar
       :gcode-text-panel-open="gcodeTextPanelOpen"
       :grbl-settings-panel-open="grblSettingsPanelOpen"
+      :settings-open="settingsOpen"
       @toggle-settings="settingsOpen = !settingsOpen"
       @toggle-gcode-panel="gcodeTextPanelOpen = !gcodeTextPanelOpen"
       @toggle-grbl-settings-panel="grblSettingsPanelOpen = !grblSettingsPanelOpen"
@@ -166,5 +167,11 @@ onUnmounted(() => {
   position: absolute;
   right: 0;
   top: 0;
+  /* .body の高さを超えるとページ全体がはみ出してスクロールしてしまうので、
+     Drawer の高さを .body 内に収め、溢れた分は Drawer の中だけでスクロールさせる */
+  max-height: 100%;
+  overflow-y: auto;
+  /* macOS の慣性スクロールで端に達したときのバウンス(ラバーバンド)を出さない */
+  overscroll-behavior: none;
 }
 </style>

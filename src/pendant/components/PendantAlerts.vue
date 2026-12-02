@@ -37,7 +37,7 @@ const visible = computed(() => store.console.hasError && alerts.value.length > 0
         <span class="text">{{ alert.text }}</span>
       </div>
     </button>
-    <button v-if="gate.canUnlock.value" class="unlockButton" @click="ipc.unlock()">
+    <button v-if="gate.canUnlock.value" class="btn large warning unlockButton" @click="ipc.unlock()">
       アンロック ($X)
     </button>
   </div>
@@ -91,11 +91,8 @@ const visible = computed(() => store.console.hasError && alerts.value.length > 0
   flex: none;
   min-height: 44px;
   padding: 0 var(--space-3);
-  border-radius: var(--radius-md);
-  border: 1px solid var(--warning);
-  background-color: transparent;
   font-size: 13px;
-  color: var(--warning);
   white-space: nowrap;
+  touch-action: manipulation;
 }
 </style>
