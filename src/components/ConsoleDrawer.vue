@@ -124,7 +124,7 @@ watch(logEl, (el, _old, onCleanup) => {
           :disabled="sendDisabled"
           @keydown="onKeyDown"
         />
-        <button class="sendButton" type="submit" :disabled="sendDisabled" aria-label="送信">
+        <button class="btn ghost sendButton" type="submit" :disabled="sendDisabled" aria-label="送信">
           <Send :size="18" :stroke-width="1.75" />
         </button>
       </form>
@@ -243,16 +243,6 @@ watch(logEl, (el, _old, onCleanup) => {
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 5px;
-  border: none;
-  background-color: transparent;
-  color: var(--ts);
-}
-.sendButton:hover:not(:disabled) {
-  background-color: var(--surface2);
-  color: var(--accent);
-}
-.sendButton:disabled {
-  opacity: 0.5;
+  padding: 0;
 }
 </style>
