@@ -323,13 +323,13 @@ onBeforeUnmount(() => {
         {{ gcodeFile.fileName }}
       </span>
       <div v-if="store.job.running || store.job.paused" class="followToggle" title="自動スクロールの軸">
-        <button :class="{ active: followMode === 'ok' }" @click="setFollowMode('ok')">OK</button>
-        <button :class="{ active: followMode === 'tx' }" @click="setFollowMode('tx')">TX</button>
+        <button class="btn followButton" :class="{ selected: followMode === 'ok' }" @click="setFollowMode('ok')">OK</button>
+        <button class="btn followButton" :class="{ selected: followMode === 'tx' }" @click="setFollowMode('tx')">TX</button>
       </div>
-      <button class="headerBtn" :class="{ active: searchBarOpen }" title="検索 (⌘F)" @click="searchBarOpen ? closeSearchBar() : openSearchBar()">
+      <button class="btn ghost headerBtn" :class="{ selected: searchBarOpen }" title="検索 (⌘F)" @click="searchBarOpen ? closeSearchBar() : openSearchBar()">
         <Search :size="16" :stroke-width="2" />
       </button>
-      <button class="headerBtn" title="閉じる" @click="$emit('close')">
+      <button class="btn ghost headerBtn" title="閉じる" @click="$emit('close')">
         <X :size="17" :stroke-width="2" />
       </button>
     </div>
@@ -349,10 +349,10 @@ onBeforeUnmount(() => {
         <span v-if="searchQuery.trim()" class="matchCount">
           {{ matchIndices.length ? `${currentMatchIdx + 1}/${matchIndices.length}` : '0件' }}
         </span>
-        <button class="searchBtn" :disabled="!matchIndices.length" title="前へ (⇧Enter)" @click="prevMatch">
+        <button class="btn searchBtn" :disabled="!matchIndices.length" title="前へ (⇧Enter)" @click="prevMatch">
           <ChevronUp :size="16" :stroke-width="2" />
         </button>
-        <button class="searchBtn" :disabled="!matchIndices.length" title="次へ (Enter)" @click="nextMatch">
+        <button class="btn searchBtn" :disabled="!matchIndices.length" title="次へ (Enter)" @click="nextMatch">
           <ChevronDown :size="16" :stroke-width="2" />
         </button>
       </div>
@@ -368,7 +368,7 @@ onBeforeUnmount(() => {
           placeholder="行番号"
           @keydown.enter="onJumpEnter"
         />
-        <button class="searchBtn" title="この行へジャンプ" @click="onJumpEnter">
+        <button class="btn searchBtn" title="この行へジャンプ" @click="onJumpEnter">
           <CornerDownLeft :size="15" :stroke-width="2" />
         </button>
         <div class="subDivider" />
@@ -391,7 +391,7 @@ onBeforeUnmount(() => {
         />
         <button
           v-if="rangeFrom !== null || rangeTo !== null"
-          class="searchBtn"
+          class="btn searchBtn"
           title="範囲をクリア"
           @click="clearRange"
         >
@@ -485,30 +485,16 @@ onBeforeUnmount(() => {
 }
 .followToggle {
   display: flex;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  overflow: hidden;
+  gap: 2px;
   flex: none;
 }
-.followToggle button {
+.followButton {
   height: 24px;
   padding: 0 6px;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 500;
   letter-spacing: 0.04em;
-  color: var(--ts);
-  background: var(--surface2);
-  border: none;
-  cursor: pointer;
-}
-.followToggle button + button {
-  border-left: 1px solid var(--border);
-}
-.followToggle button:hover { color: var(--tp); }
-.followToggle button.active {
-  background-color: var(--accent);
-  color: var(--bg);
 }
 .headerBtn {
   display: flex;
@@ -516,17 +502,8 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: var(--surface2);
-  color: var(--ts);
+  padding: 0;
   flex: none;
-}
-.headerBtn:hover { color: var(--tp); }
-.headerBtn.active {
-  background-color: var(--accent);
-  border-color: var(--accent);
-  color: var(--bg);
 }
 
 /* ── 検索バー ── */
@@ -579,14 +556,9 @@ onBeforeUnmount(() => {
   justify-content: center;
   width: 24px;
   height: 24px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  background: transparent;
-  color: var(--ts);
+  padding: 0;
   flex: none;
 }
-.searchBtn:hover:not(:disabled) { color: var(--tp); background: var(--surface); }
-.searchBtn:disabled { opacity: 0.3; cursor: default; }
 
 .subRow { gap: 3px; }
 .subLabel {

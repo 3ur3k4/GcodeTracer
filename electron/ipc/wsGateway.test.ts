@@ -117,6 +117,7 @@ function makeHandlers(overrides: Partial<GatewayHandlers> = {}): GatewayHandlers
     setPollInterval: vi.fn(),
     updateOscSettings: vi.fn(),
     updateJobSettings: vi.fn(),
+    refreshGrblSettings: vi.fn(),
     revealFile: vi.fn(),
     listPorts: vi.fn(async () => []),
     getJobLines: vi.fn(() => ({ fileName: null, lines: [] })),

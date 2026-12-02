@@ -155,6 +155,7 @@ function describeEvent(event: GrblEvent): string {
     case 'feedback':
       return `[${event.message}]`
     case 'welcome':
+    case 'setting':
     case 'unknown':
       return event.raw
   }

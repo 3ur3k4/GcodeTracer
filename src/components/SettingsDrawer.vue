@@ -118,7 +118,7 @@ onMounted(refreshPorts)
 
 <template>
   <div class="drawer">
-    <button class="closeButton" aria-label="閉じる" @click="$emit('close')">
+    <button class="btn ghost closeButton" aria-label="閉じる" @click="$emit('close')">
       <X :size="16" :stroke-width="1.75" />
     </button>
     <div class="columns">
@@ -127,7 +127,7 @@ onMounted(refreshPorts)
         <div class="field">
           <div class="fieldLabelRow">
             <span class="fieldLabel">Port</span>
-            <button class="reloadButton" :class="{ spinning: isRefreshing }" :disabled="store.connection.connected || isRefreshing" title="ポート一覧を更新" @click="refreshPorts">
+            <button class="btn ghost reloadButton" :class="{ spinning: isRefreshing }" :disabled="store.connection.connected || isRefreshing" title="ポート一覧を更新" @click="refreshPorts">
               <RefreshCw :size="12" :stroke-width="1.75" />
             </button>
           </div>
@@ -138,8 +138,8 @@ onMounted(refreshPorts)
           <AppSelect v-model="baudRate" :options="baudOptions" :disabled="store.connection.connected" />
         </div>
         <button
-          class="connectButton"
-          :class="{ disconnect: store.connection.connected }"
+          class="btn large connectButton"
+          :class="store.connection.connected ? 'danger' : 'primary'"
           :disabled="!canOperate || (!selectedPath && !store.connection.connected)"
           @click="toggleConnection"
         >
@@ -188,8 +188,8 @@ onMounted(refreshPorts)
           />
         </label>
         <div class="calActions">
-          <button class="applyButton" @click="applyCalibration">適用</button>
-          <button class="resetButton" @click="handleResetCalibration">リセット</button>
+          <button class="btn primary calButton" @click="applyCalibration">適用</button>
+          <button class="btn calButton" @click="handleResetCalibration">リセット</button>
         </div>
         <span class="calStatus">補正係数：×{{ calibrationFactor.toFixed(3) }}</span>
       </section>
@@ -238,13 +238,6 @@ onMounted(refreshPorts)
   justify-content: center;
   width: 24px;
   height: 24px;
-  border-radius: 5px;
-  border: none;
-  background-color: transparent;
-  color: var(--ts);
-}
-.closeButton:hover {
-  color: var(--tp);
 }
 .columns {
   display: flex;
@@ -300,18 +293,7 @@ onMounted(refreshPorts)
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 3px;
-  border: none;
-  background: transparent;
-  color: var(--ts);
   padding: 0;
-}
-.reloadButton:hover:not(:disabled) {
-  color: var(--tp);
-  background-color: var(--surface2);
-}
-.reloadButton:disabled {
-  opacity: 0.3;
 }
 @keyframes spin {
   from { transform: rotate(0deg); }
@@ -325,17 +307,7 @@ onMounted(refreshPorts)
   margin-top: var(--space-1);
   padding: 8px 0;
   font-size: 12px;
-  border: none;
-  border-radius: var(--radius-sm);
-  background-color: var(--accent);
-  color: var(--surface);
   font-weight: 600;
-}
-.connectButton.disconnect {
-  background-color: var(--danger);
-}
-.connectButton:disabled {
-  opacity: 0.5;
 }
 .toggleRow {
   display: flex;
@@ -357,7 +329,7 @@ onMounted(refreshPorts)
   justify-content: flex-end;
 }
 .toggle:disabled {
-  opacity: 0.5;
+  opacity: var(--disabled-opacity);
 }
 .toggleKnob {
   width: 16px;
@@ -387,23 +359,11 @@ onMounted(refreshPorts)
   display: flex;
   gap: var(--space-1);
 }
-.applyButton,
-.resetButton {
+.calButton {
   flex: 1;
   padding: 6px 0;
   font-size: 11px;
-  border: none;
-  border-radius: var(--radius-sm);
   font-weight: 600;
-}
-.applyButton {
-  background-color: var(--accent);
-  color: var(--surface);
-}
-.resetButton {
-  background-color: var(--surface2);
-  color: var(--ts);
-  border: 1px solid var(--border);
 }
 .calStatus {
   font-size: 10px;

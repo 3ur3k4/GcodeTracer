@@ -1,6 +1,6 @@
 /**
  * Mainからpushされた状態を保持する唯一のPiniaストア。
- * コンポーネントは必要なスライス(connection/grbl/job/osc/jobSettings/console)だけを参照することで、
+ * コンポーネントは必要なスライス(connection/grbl/job/osc/jobSettings/console/grblSettings)だけを参照することで、
  * Vueの細粒度リアクティビティにより無関係な変化での再描画を避ける。
  */
 import { defineStore } from 'pinia'
@@ -19,6 +19,7 @@ export const useAppStore = defineStore('app', () => {
   const consoleState = reactive<AppState['console']>(structuredClone(initialAppState.console))
   const control = reactive<AppState['control']>(structuredClone(initialAppState.control))
   const diagnostics = reactive<AppState['diagnostics']>(structuredClone(initialAppState.diagnostics))
+  const grblSettings = reactive<AppState['grblSettings']>(structuredClone(initialAppState.grblSettings))
 
   // Renderer-only serial form state — persists across Settings Drawer open/close cycles
   const serialForm = reactive({ path: '', baudRate: 115200, pollIntervalMs: 100 })
@@ -35,6 +36,7 @@ export const useAppStore = defineStore('app', () => {
     Object.assign(consoleState, next.console)
     Object.assign(control, next.control)
     Object.assign(diagnostics, next.diagnostics)
+    Object.assign(grblSettings, next.grblSettings)
   }
 
   /** App.vueのonMountedから一度だけ呼ぶ。返り値はunmount時に呼ぶ解除関数 */
@@ -48,5 +50,5 @@ export const useAppStore = defineStore('app', () => {
     }
   }
 
-  return { connection, grbl, job, osc, jobSettings, queue, console: consoleState, control, diagnostics, serialForm, init }
+  return { connection, grbl, job, osc, jobSettings, queue, console: consoleState, control, diagnostics, grblSettings, serialForm, init }
 })

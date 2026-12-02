@@ -26,15 +26,15 @@ function onPlay(): void {
 
 <template>
   <div class="controls">
-    <button class="button play" :disabled="!playEnabled" @click="onPlay">
+    <button class="btn large primary button" :disabled="!playEnabled" @click="onPlay">
       <Play :size="20" :stroke-width="2" />
       <span>{{ isResume ? '再開' : '開始' }}</span>
     </button>
-    <button class="button" :disabled="!gate.canPause.value" @click="ipc.pause()">
+    <button class="btn large strong button" :disabled="!gate.canPause.value" @click="ipc.pause()">
       <Pause :size="20" :stroke-width="2" />
       <span>一時停止</span>
     </button>
-    <button class="button stop" :disabled="!gate.canStop.value" @click="ipc.cancel()">
+    <button class="btn large danger button" :disabled="!gate.canStop.value" @click="ipc.cancel()">
       <Square :size="20" :stroke-width="2" />
       <span>停止</span>
     </button>
@@ -59,25 +59,7 @@ function onPlay(): void {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background-color: transparent;
   font-size: 12px;
-  color: var(--tp);
-}
-.button:active:not(:disabled) {
-  background-color: var(--surface2);
-}
-.button:disabled {
-  opacity: 0.3;
-}
-.button.play:not(:disabled) {
-  border-color: var(--accent);
-  background-color: var(--accent);
-  color: var(--surface);
-}
-.button.stop:not(:disabled) {
-  border-color: var(--danger);
-  color: var(--danger);
+  touch-action: manipulation;
 }
 </style>

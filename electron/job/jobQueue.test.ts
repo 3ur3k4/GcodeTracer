@@ -300,7 +300,8 @@ describe('JobQueue(composition root 経由)', () => {
     await run(DELAY * 3)
 
     expect(state().getState().queue.phase).toBe('stopped')
-    expect(transport.writes.filter((w) => w !== '?' && w !== '\x18')).toEqual([])
+    // ソフトリセット後の起動メッセージで GRBL 設定値の自動取得($$)が走るのは想定内。ジョブの行は送らない。
+    expect(transport.writes.filter((w) => w !== '?' && w !== '\x18' && w !== '$$\n')).toEqual([])
     await app.dispose()
   })
 })

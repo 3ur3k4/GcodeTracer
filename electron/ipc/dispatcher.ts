@@ -51,6 +51,8 @@ export interface GatewayHandlers {
   setPollInterval(ms: number): void
   updateOscSettings(ip: string, port: number, enabled: boolean): void
   updateJobSettings(returnToOriginOnComplete: boolean): void
+  /** GRBL の設定値を `$$` で読み直す(表示用)。 */
+  refreshGrblSettings(): void
   revealFile(filePath: string): void
   listPorts(): Promise<PortInfo[]>
   /** ロード済みジョブの本文。状態pushに載せない大きなデータを要求時に1回だけ返す。 */
@@ -147,6 +149,9 @@ export async function dispatchRendererMessage(
       break
     case 'update-job-settings':
       handlers.updateJobSettings(message.returnToOriginOnComplete)
+      break
+    case 'refresh-grbl-settings':
+      handlers.refreshGrblSettings()
       break
     case 'reveal-file':
       handlers.revealFile(message.filePath)

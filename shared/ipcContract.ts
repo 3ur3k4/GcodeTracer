@@ -51,6 +51,8 @@ export const rendererToMainMessageSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('queue-confirm') }),
   // ジョブ完走時の自動動作の設定。機械操作を伴うため Main(state.ts)が単一保持する。
   z.object({ type: z.literal('update-job-settings'), returnToOriginOnComplete: z.boolean() }),
+  // GRBL の設定値を `$$` で読み直す(表示用)。値の書き込み(`$N=`)は UI からは送らない。
+  z.object({ type: z.literal('refresh-grbl-settings') }),
   z.object({ type: z.literal('reveal-file'), filePath: z.string().min(1) }),
   // 制御権の明示的な取得/解放(リモート運用の同時接続ポリシー / 設計書 §8)。
   // 接続スコープの操作のため、GatewayHandlers ではなく各 Gateway が接続情報付きで処理する。
@@ -157,6 +159,18 @@ export const queueItemSchema = z.object({
 })
 export type QueueItem = z.infer<typeof queueItemSchema>
 
+// GRBL の設定値 1 項目(`$$` の応答 1 行、またはコンソールで書き込んだ値)。
+// 値は GRBL が返した文字列のまま(桁を保つ)。名前・単位・意味の読み下しは表示専用の辞書
+// (shared/grblSettingsCatalog.ts)が番号から引く。
+export const grblSettingEntrySchema = z.object({
+  id: z.number().int(),
+  value: z.string(),
+  // report: `$$` の応答で受け取った値。console: コンソールで `$N=値` を送り ok が返った値(GRBL からの読み直しではない)。
+  source: z.enum(['report', 'console']),
+  updatedAt: z.number(),
+})
+export type GrblSettingEntry = z.infer<typeof grblSettingEntrySchema>
+
 export const appStateSchema = z.object({
   connection: z.object({
     connected: z.boolean(),
@@ -194,6 +208,16 @@ export const appStateSchema = z.object({
     phase: queuePhaseSchema,
     items: z.array(queueItemSchema),
   }),
+  // GRBL の設定値(`$$`)。取得は手動と接続直後の 1 回だけ。切断で空に戻す(別の基板に繋ぎ替えうるため)。
+  grblSettings: z.object({
+    entries: z.array(grblSettingEntrySchema),
+    // `$$` を送って ok を待っている間 true。
+    loading: z.boolean(),
+    // 最後に `$$` を読み終えた時刻。一度も読んでいなければ null。
+    fetchedAt: z.number().nullable(),
+    // 最後の `$$` が error:N で終わったときのコード。成功で null に戻る。
+    lastErrorCode: z.number().int().nullable(),
+  }),
   console: z.object({
     lines: z.array(consoleLineSchema),
     hasError: z.boolean(),
@@ -229,6 +253,7 @@ export const initialAppState: AppState = {
   osc: { ip: '127.0.0.1', port: 9000, enabled: false },
   jobSettings: { returnToOriginOnComplete: false },
   queue: { phase: 'idle', items: [] },
+  grblSettings: { entries: [], loading: false, fetchedAt: null, lastErrorCode: null },
   console: { lines: [], hasError: false },
   control: { holderId: null },
   diagnostics: { logPath: null, incidentCount: 0, lastIncident: null },
