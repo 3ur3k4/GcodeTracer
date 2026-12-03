@@ -15,9 +15,11 @@
  * 不変条件:
  * - 状態は state.setQueue() 経由でだけ公開する。本文(lines)は AppState に載せない。
  * - 自分が始めたジョブの完了・停止にだけ反応する(手動で始めたジョブの onComplete では動かない)。
+ * - 再起動の後に、自分から機械を動かさない。動いている最中に終わっていたら stopped として復元し、人の確認を待つ。
  */
 import type { AppState, MachineState, QueueItem } from '../../shared/ipcContract'
 import type { GrblState } from '../grbl/state'
+import { createMemoryQueueStore, type PersistedQueue, type QueueStore } from './queueStore'
 
 /** 未完了のまま積める本数の上限。本文はメモリに持つため、際限なく積ませない(完了したものは本文を手放すので数えない)。 */
 export const MAX_QUEUE_ITEMS = 100
@@ -32,6 +34,8 @@ export interface JobQueueDeps {
   signalReset(): boolean
   /** 合図を送ってから次のジョブを始めるまでの待ち(ms)。表示側の読み直しを待つため。 */
   resetDelayMs: number
+  /** 再起動後もキューを残すための保存先。省略時は保存しない(メモリのみ)。 */
+  store?: QueueStore
 }
 
 interface Entry {
@@ -59,9 +63,48 @@ export class JobQueue {
   private movedSinceOriginAck = false
   // 原点復帰の途中で止まった(ジョブ自体は完走している)。confirm では原点復帰だけをやり直す。
   private returnInterrupted = false
+  private readonly store: QueueStore
 
   constructor(deps: JobQueueDeps) {
     this.deps = deps
+    this.store = deps.store ?? createMemoryQueueStore()
+    const saved = this.store.load()
+    if (saved) this.restore(saved)
+    this.publish()
+  }
+
+  /**
+   * 前回の終了時のキューを戻す。リセット待ち・実行中・原点復帰中に終わっていた(電源断・強制終了)ときは、
+   * 機械がどこにいるか・GRBL が何を受け付けていたかが分からないので、そのまま続けずに stopped にする。
+   * 確認されたら、既存の stopped と同じく、ジョブの途中ならそのジョブを先頭から、原点復帰の途中なら原点復帰だけをやり直す。
+   */
+  private restore(saved: PersistedQueue): void {
+    this.entries = saved.entries.map((e) => ({ item: { ...e.item }, lines: e.lines }))
+    this.nextId = saved.nextId
+    this.phase = saved.phase
+    this.returnInterrupted = saved.returnInterrupted
+    this.current =
+      this.entries.find((e) => e.item.id === saved.currentId) ??
+      this.entries.find((e) => e.item.status === 'running' || e.item.status === 'failed') ??
+      null
+
+    if (ACTIVE_PHASES.has(saved.phase)) {
+      this.returnInterrupted = saved.phase === 'returning'
+      for (const e of this.entries) if (e.item.status === 'running') e.item.status = 'failed'
+      this.phase = 'stopped'
+    }
+
+    const pending = this.entries.filter((e) => e.item.status === 'pending').length
+    if (this.phase === 'stopped') {
+      const what = this.returnInterrupted ? '原点へ戻る途中' : 'ジョブの途中'
+      const name = this.current ? `${this.current.item.fileName} の` : ''
+      this.info(
+        `前回のキューを復元しました。${name}${what}で止まっています。` +
+          `機械を確かめてから確認すると、${this.returnInterrupted ? '原点復帰' : 'そのジョブを先頭'}からやり直します`,
+      )
+    } else if (this.entries.length > 0) {
+      this.info(`前回のキューを復元しました(未実行 ${pending} 本)`)
+    }
   }
 
   /** リセット待ち・実行中・原点復帰中。この間は手動の登録・開始を受け付けない(app.ts が判定に使う)。 */
@@ -243,5 +286,14 @@ export class JobQueue {
 
   private publish(): void {
     this.deps.state.setQueue({ phase: this.phase, items: this.entries.map((e) => ({ ...e.item })) })
+    // 局面と中身が変わるのはここを通るときだけなので、保存もここで行う(行ごと・状態報告ごとには書かない)。
+    this.store.save({
+      version: 1,
+      nextId: this.nextId,
+      phase: this.phase,
+      currentId: this.current?.item.id ?? null,
+      returnInterrupted: this.returnInterrupted,
+      entries: this.entries.map((e) => ({ item: { ...e.item }, lines: [...e.lines] })),
+    })
   }
 }

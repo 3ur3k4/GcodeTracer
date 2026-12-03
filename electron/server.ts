@@ -18,8 +18,9 @@ import { SerialTransport } from './serial/transport'
 import { findArduinoPorts } from './serial/autoConnect'
 import type { GrblState } from './grbl/state'
 import type { GatewayHandlers } from './ipc/dispatcher'
-import { defaultLogDir, defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
+import { defaultLogDir, defaultQueuePath, defaultSettingsPath, loadServerConfig, parseCliArgs } from './serverConfig'
 import { createFileSettingsStore } from './settings/settingsStore'
+import { createFileQueueStore } from './job/queueStore'
 import { DiagnosticLog, createFileSink, installProcessErrorLogging } from './log/diagnosticLog'
 
 const RENDERER_DIST = path.join(__dirname, '..', 'dist')
@@ -65,6 +66,7 @@ async function main(): Promise<void> {
 
   const config = loadServerConfig(args)
   const settingsPath = defaultSettingsPath()
+  const queuePath = defaultQueuePath()
 
   // 入口ごとに HTTP サーバ(静的配信 + /healthz)と、それに相乗りする WebSocket サーバを立てる。
   // port は tailnet/LAN 内専用、publicPort(任意)は Funnel 等の公開用でアクセスキー必須(設計書 §8)。
@@ -102,6 +104,10 @@ async function main(): Promise<void> {
       console.error(message)
       log.error(message, undefined, { context: false })
     }),
+    queueStore: createFileQueueStore(queuePath, (message) => {
+      console.error(message)
+      log.error(message, undefined, { context: false })
+    }),
     diagnosticLog: log,
   })
 
@@ -117,6 +123,7 @@ async function main(): Promise<void> {
     }
     console.log(`  静的配信: ${RENDERER_DIST}`)
     console.log(`  設定の保存先: ${settingsPath}`)
+    console.log(`  キューの保存先: ${queuePath}`)
     console.log(`  診断ログ: ${log.location}`)
     console.log(`  OSC 既定値: ${config.osc.enabled ? `${config.osc.ip}:${config.osc.port}` : '無効'}`)
   })

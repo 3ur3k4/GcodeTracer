@@ -5,6 +5,7 @@ import { createApp, type App } from './app'
 import { IpcGateway } from './ipc/gateway'
 import { SerialTransport } from './serial/transport'
 import { createFileSettingsStore } from './settings/settingsStore'
+import { createFileQueueStore } from './job/queueStore'
 import { DiagnosticLog, createFileSink, installProcessErrorLogging } from './log/diagnosticLog'
 
 const APP_ROOT = path.join(__dirname, '..')
@@ -54,6 +55,10 @@ function createWindow(): void {
     createTransport: () => new SerialTransport(),
     revealFile: (filePath) => shell.showItemInFolder(filePath),
     settingsStore: createFileSettingsStore(path.join(app.getPath('userData'), 'settings.json'), (message) => {
+      console.error(message)
+      getDiagnosticLog().error(message, undefined, { context: false })
+    }),
+    queueStore: createFileQueueStore(path.join(app.getPath('userData'), 'queue.json'), (message) => {
       console.error(message)
       getDiagnosticLog().error(message, undefined, { context: false })
     }),
