@@ -13,6 +13,7 @@ import { OscBridge } from './osc/oscBridge'
 import type { Gateway, GatewayHandlers } from './ipc/dispatcher'
 import type { Transport } from './serial/transport'
 import type { SettingsStore } from './settings/settingsStore'
+import type { QueueStore } from './job/queueStore'
 import { withErrorLogging, type DiagnosticLog } from './log/diagnosticLog'
 
 
@@ -26,6 +27,8 @@ export interface AppDeps {
   revealFile: (filePath: string) => void
   // 永続設定の保存先。保存先パスはエントリポイント(main.ts / server.ts)が決める。
   settingsStore: SettingsStore
+  // ジョブキューの保存先(再起動後もキューを残す)。省略時は保存しない。保存先パスはエントリポイントが決める。
+  queueStore?: QueueStore
   // 診断ログ(不具合の原因追跡用)。保存先はエントリポイントが決める。テストはメモリの出力先を渡す。
   diagnosticLog: DiagnosticLog
   /** ジョブキューがリセットの合図を送ってから次のジョブを始めるまでの待ち(ms)。省略時は QUEUE_RESET_DELAY_MS。 */
@@ -185,6 +188,7 @@ export function createApp(deps: AppDeps): App {
     },
     signalReset: () => oscBridge.sendReset(),
     resetDelayMs: deps.queueResetDelayMs ?? QUEUE_RESET_DELAY_MS,
+    store: deps.queueStore,
   })
 
   /** キューの実行中(リセット待ち・原点復帰を含む)は手動の登録・開始を拒否する。 */

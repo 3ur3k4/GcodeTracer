@@ -74,6 +74,14 @@ export function defaultLogDir(): string {
 }
 
 /**
+ * ジョブキューの保存先(job/queueStore.ts)。設定ではなく実行の状態なので、診断ログと同じ XDG_STATE_HOME の下に置く。
+ */
+export function defaultQueuePath(): string {
+  const base = process.env.XDG_STATE_HOME || path.join(os.homedir(), '.local', 'state')
+  return path.join(base, 'gcode-tracer', 'queue.json')
+}
+
+/**
  * UI から変更された永続設定(settings/settingsStore.ts)の保存先。config.json と同じディレクトリの別ファイル。
  * config.json は人が編集するファイルのため、アプリからは書き換えない。
  */
